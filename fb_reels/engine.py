@@ -20,6 +20,7 @@ from .downloader import (
     PausedError,
     download_audio,
 )
+from .platforms import canonical_url, item_key
 from .utils import RateLimiter, write_log
 
 ACTIVE_STATUSES = {"preparing", "downloading", "transcribing", "finalizing"}
@@ -48,6 +49,7 @@ class Job:
     job_id: str
     reel_id: str
     url: str
+    platform: str = "facebook"
     author: str = ""
     caption: str = ""
     bitrate: int = 320
@@ -74,6 +76,7 @@ class Job:
         return {
             "job_id": self.job_id,
             "reel_id": self.reel_id,
+            "platform": self.platform,
             "url": self.url,
             "author": self.author,
             "caption": self.caption,
@@ -162,41 +165,44 @@ class DownloadEngine:
         bitrate = int(bitrate or self._settings.bitrate)
         added = duplicate = known = 0
         with self._cond:
-            queued_ids = {
-                job.reel_id
+            queued_keys = {
+                item_key(job.platform, job.reel_id)
                 for job in self._jobs.values()
                 if job.status not in {"done", "canceled"}
             }
-            known_ids = self._db.completed_reel_ids() if skip_known else set()
+            known_keys = self._db.completed_keys() if skip_known else set()
             for reel in reels:
                 reel_id = str(reel.get("reel_id") or "").strip()
                 if not reel_id:
                     continue
-                if reel_id in queued_ids:
+                platform = str(reel.get("platform") or "facebook")
+                key = item_key(platform, reel_id)
+                if key in queued_keys:
                     duplicate += 1
                     continue
-                if reel_id in known_ids:
+                if key in known_keys:
                     known += 1
                     continue
                 job = Job(
                     job_id=uuid.uuid4().hex[:8],
                     reel_id=reel_id,
-                    url=reel.get("url") or f"https://www.facebook.com/reel/{reel_id}",
+                    url=reel.get("url") or canonical_url(platform, reel_id),
+                    platform=platform,
                     author=(reel.get("author") or "").strip(),
                     caption=(reel.get("caption") or "").strip(),
                     bitrate=bitrate,
                 )
                 self._jobs[job.job_id] = job
                 self._order.append(job.job_id)
-                queued_ids.add(reel_id)
+                queued_keys.add(key)
                 added += 1
             self._cond.notify_all()
         if added:
-            self.log(f"Queued {added} Reel(s) at {bitrate} kbps.", "info")
+            self.log(f"Queued {added} item(s) at {bitrate} kbps.", "info")
         if duplicate:
-            self.log(f"Skipped {duplicate} Reel(s) already in the queue.", "info")
+            self.log(f"Skipped {duplicate} item(s) already in the queue.", "info")
         if known:
-            self.log(f"Skipped {known} Reel(s) already downloaded.", "info")
+            self.log(f"Skipped {known} item(s) already downloaded.", "info")
         return {"added": added, "duplicate": duplicate, "known": known}
 
     # ------------------------------------------------------------- job controls
@@ -380,7 +386,7 @@ class DownloadEngine:
         if job.cancel_flag.is_set():
             raise CanceledError()
 
-        self.log(f"Starting Reel {job.reel_id} ({job.bitrate} kbps).", "info")
+        self.log(f"Starting {job.platform} item {job.reel_id} ({job.bitrate} kbps).", "info")
         with self._lock:
             job.status = "downloading"
             job.stage = "Contacting Facebook"
@@ -434,6 +440,7 @@ class DownloadEngine:
         try:
             self._db.record(
                 reel_id=snapshot["reel_id"],
+                platform=snapshot["platform"],
                 url=snapshot["url"],
                 author=snapshot["author"],
                 caption=snapshot["caption"],
@@ -501,6 +508,7 @@ class DownloadEngine:
         try:
             self._db.record(
                 reel_id=snapshot["reel_id"],
+                platform=snapshot["platform"],
                 url=snapshot["url"],
                 author=snapshot["author"],
                 caption=snapshot["caption"],

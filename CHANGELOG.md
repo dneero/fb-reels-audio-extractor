@@ -3,6 +3,32 @@
 All notable changes to FB Reels Audio Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-11-30
+
+Multi-platform discovery plus single-URL conversion.
+
+### Added
+
+- **YouTube support** – the Discover tab now has a **Platform** selector with Facebook
+  and YouTube. YouTube channel URLs (`/@handle`, `/channel/UC…`, `/c/…`, `/user/…`)
+  open both the Videos and Shorts tabs, de-duplicate by video id, and read titles and
+  view counts from the public channel page.
+- **Single-URL mode** – choose *Single URL* instead of *Whole page / channel* and paste
+  one Reel or video link (`/reel/`, `/reels/`, `/watch?v=`, `/videos/`, `youtu.be/…`,
+  `/shorts/…`). The link goes straight to the preview table with platform and id, so a
+  single item can be queued without opening a browser.
+- **Platform column** in the preview and History tables, and platform tags on job cards.
+
+### Changed
+
+- Duplicate detection and history are keyed by `platform:media_id`; the history database
+  gained a `platform` column (existing rows migrate to `facebook`) with a new unique
+  index on `(platform, reel_id, bitrate)`.
+- Discovery validates the URL for the selected platform and mode before opening a
+  browser, with targeted error messages.
+- Titles replace captions in the preview table; Facebook tiles still have no caption in
+  the logged-out grid, so those are filled after download.
+
 ## [1.0.0] - 2026-11-30
 
 First public release: a complete local Windows app for turning public Facebook

@@ -20,13 +20,20 @@ from fb_reels import transcriber
 from fb_reels.db import HistoryDB, export_csv
 from fb_reels.engine import ACTIVE_STATUSES, DownloadEngine
 from fb_reels.naming import clean_text
+from fb_reels.platforms import (
+    PLATFORM_LABELS,
+    collection_targets,
+    item_key,
+    platform_for,
+    platform_from_label,
+    single_item,
+)
 from fb_reels.utils import (
     human_bytes,
     human_count,
     human_duration,
     human_speed,
     open_in_explorer,
-    parse_profile_url,
     write_log,
 )
 
@@ -59,7 +66,8 @@ def get_engine() -> DownloadEngine:
 class ScanRun:
     """Runs discovery on a background thread so the dashboard can show progress."""
 
-    def __init__(self, url: str, settings: cfg.Settings) -> None:
+    def __init__(self, platform: str, url: str, settings: cfg.Settings) -> None:
+        self.platform = platform
         self.url = url
         self.settings = settings
         self.events: queue.Queue[dict] = queue.Queue()
@@ -73,10 +81,11 @@ class ScanRun:
         self.events.put({"stage": stage, "message": message, "found": found})
 
     def _work(self) -> None:
-        from fb_reels.scraper import scrape_profile
+        from fb_reels.scraper import discover
 
         try:
-            self.outcome = scrape_profile(
+            self.outcome = discover(
+                self.platform,
                 self.url,
                 headless=self.settings.headless,
                 max_scrolls=self.settings.max_scrolls,
@@ -207,7 +216,7 @@ def _run_command(args: list[str], timeout: int = 1200) -> tuple[bool, str]:
 def render_sidebar(settings: cfg.Settings) -> None:
     with st.sidebar:
         st.markdown(f"## 🎵 {cfg.APP_NAME}")
-        st.caption("Public Facebook Reels → MP3, entirely on this PC.")
+        st.caption("Public Reels and videos → MP3, entirely on this PC.")
         st.divider()
         st.text_input("Output folder", key="set_output_dir")
         cols = st.columns(2)
@@ -215,7 +224,7 @@ def render_sidebar(settings: cfg.Settings) -> None:
         if cols[1].button("Open folder"):
             open_in_explorer(st.session_state["set_output_dir"])
         st.selectbox("MP3 bitrate (kbps)", options=cfg.BITRATES, key="set_bitrate")
-        st.checkbox("Skip Reels already in history", key="set_skip_known")
+        st.checkbox("Skip items already in history", key="set_skip_known")
         st.divider()
         ffmpeg = cfg.find_ffmpeg()
         st.caption(("✅ FFmpeg ready" if ffmpeg else "❌ FFmpeg missing — run install.bat"))
@@ -228,7 +237,7 @@ def render_sidebar(settings: cfg.Settings) -> None:
 
 
 def _consume_scan(scan: ScanRun) -> None:
-    with st.status("Opening Facebook…", expanded=True) as status:
+    with st.status("Opening page…", expanded=True) as status:
         while not scan.done.is_set() or not scan.events.empty():
             try:
                 event = scan.events.get(timeout=0.3)
@@ -255,40 +264,74 @@ def _finish_scan(scan: ScanRun) -> None:
         ss["scan_notes"] = list(outcome.notes) if outcome else []
         ss["scan_error"] = ""
         ss["scan_source"] = scan.url
-        _flash(f"Found {len(reels)} unique Reels.", "success")
+        ss["scan_platform"] = scan.platform
+        _flash(f"Found {len(reels)} unique items.", "success")
     st.rerun()
 
 
 def render_discover(engine: DownloadEngine, db: HistoryDB, settings: cfg.Settings) -> None:
     ss = st.session_state
-    st.markdown("#### Discover public Reels")
+    st.markdown("#### Discover content")
     scan = ss.get("scan")
     scanning = scan is not None and not scan.done.is_set()
 
-    url_col, button_col = st.columns([4, 1], vertical_alignment="bottom")
-    url = url_col.text_input(
-        "Public Facebook profile or page URL",
-        key="scan_url",
-        placeholder="https://www.facebook.com/page.name",
+    platform_col, mode_col = st.columns([1, 1.8], vertical_alignment="bottom")
+    platform_label = platform_col.selectbox(
+        "Platform", options=PLATFORM_LABELS, key="discover_platform", disabled=scanning
+    )
+    platform = platform_from_label(platform_label)
+    mode = mode_col.radio(
+        "What to fetch",
+        ["Single URL", "Whole page / channel"],
+        index=1,
+        horizontal=True,
+        key="discover_mode",
         disabled=scanning,
     )
-    if button_col.button("🔍 Scan Reels", type="primary", disabled=scanning):
-        try:
-            parse_profile_url(url)
-        except ValueError as exc:
-            _flash(str(exc), "warning")
+    single = mode == "Single URL"
+
+    url_col, button_col = st.columns([4, 1], vertical_alignment="bottom")
+    url = url_col.text_input(
+        f"{platform.label} {'Reel or video' if single else platform.collection_noun} URL",
+        key="scan_url",
+        placeholder=platform.single_placeholder if single else platform.collection_placeholder,
+        disabled=scanning,
+        help=platform.single_help if single else platform.collection_help,
+    )
+    if button_col.button("➕ Add URL" if single else "🔍 Scan", type="primary", disabled=scanning):
+        if single:
+            try:
+                item = single_item(platform.key, url)
+            except ValueError as exc:
+                _flash(str(exc), "warning")
+            else:
+                ss["reels"] = [item]
+                ss["scan_profile"] = ""
+                ss["scan_notes"] = []
+                ss["scan_error"] = ""
+                ss["scan_platform"] = platform.key
+                ss["editor_version"] = ss.get("editor_version", 0) + 1
+                _flash("Single URL ready - select it below and add it to the queue.", "success")
         else:
-            ss["scan"] = ScanRun(url, settings)
-            ss["reels"] = []
-            ss["scan_error"] = ""
-            ss["scan_notes"] = []
-            ss["editor_version"] = ss.get("editor_version", 0) + 1
+            try:
+                collection_targets(platform.key, url)
+            except ValueError as exc:
+                _flash(str(exc), "warning")
+            else:
+                ss["scan"] = ScanRun(platform.key, url, settings)
+                ss["reels"] = []
+                ss["scan_error"] = ""
+                ss["scan_notes"] = []
+                ss["editor_version"] = ss.get("editor_version", 0) + 1
         st.rerun()
 
-    st.caption(
-        "The scanner opens the public Reels tab in Chromium, scrolls like a normal visitor and "
-        "lists unique Reel links. It never signs in and never tries to defeat access controls."
-    )
+    if single:
+        st.caption(platform.single_help + " No browser is opened for a single URL.")
+    else:
+        st.caption(
+            "The scanner opens the public page in Chromium, scrolls like a normal visitor and lists "
+            "unique links. It never signs in and never tries to defeat access controls."
+        )
 
     scan = ss.get("scan")
     if scan is not None:
@@ -307,26 +350,31 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
     reels = ss.get("reels") or []
     if not reels:
         st.info(
-            "No Reels loaded yet. Scan a public profile or page above — only public content that "
-            "Facebook renders for a normal visitor is listed."
+            "Nothing loaded yet. Scan a page or channel above, or add a single URL — only public "
+            "content that a normal visitor can see is listed."
         )
         return
 
-    known = db.completed_reel_ids()
+    known = db.completed_keys()
     select_all = bool(ss.get("select_all_mode"))
-    rows = [
-        {
-            "Select": select_all,
-            "#": int(reel.get("order") or 0),
-            "Caption": clean_text(reel.get("caption", ""))[:160] or "—",
-            "Views": human_count(reel.get("views")),
-            "Author": reel.get("author") or "—",
-            "Reel ID": reel["reel_id"],
-            "History": "Downloaded" if reel["reel_id"] in known else "New",
-            "Link": reel["url"],
-        }
-        for reel in reels
-    ]
+    rows = []
+    for reel in reels:
+        platform_key = str(reel.get("platform") or "facebook")
+        key = item_key(platform_key, reel["reel_id"])
+        rows.append(
+            {
+                "Select": select_all,
+                "#": int(reel.get("order") or 0),
+                "Key": key,
+                "Platform": platform_for(platform_key).label,
+                "Caption": clean_text(reel.get("caption", ""))[:160] or "—",
+                "Views": human_count(reel.get("views")),
+                "Author": reel.get("author") or "—",
+                "ID": reel["reel_id"],
+                "History": "Downloaded" if key in known else "New",
+                "Link": reel["url"],
+            }
+        )
     frame = pd.DataFrame(rows)
     edited = st.data_editor(
         frame,
@@ -337,20 +385,23 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
         column_config={
             "Select": st.column_config.CheckboxColumn("Select", width="small"),
             "#": st.column_config.NumberColumn("#", width="small"),
+            "Key": None,
+            "Platform": st.column_config.TextColumn("Platform", width="small"),
             "Caption": st.column_config.TextColumn("Caption", width="large"),
             "Views": st.column_config.TextColumn("Views", width="small"),
-            "Link": st.column_config.LinkColumn("Reel", display_text="Open on Facebook"),
+            "ID": st.column_config.TextColumn("ID", width="small"),
+            "Link": st.column_config.LinkColumn("Link", display_text="Open"),
         },
-        disabled=["#", "Caption", "Views", "Author", "Reel ID", "History", "Link"],
+        disabled=["#", "Key", "Platform", "Caption", "Views", "Author", "ID", "History", "Link"],
     )
-    selected = [str(value) for value in edited.loc[edited["Select"].astype(bool), "Reel ID"].tolist()]
+    selected = [str(value) for value in edited.loc[edited["Select"].astype(bool), "Key"].tolist()]
 
     action_col, select_col, clear_col, info_col = st.columns(
         [2.2, 1, 1, 2.4], vertical_alignment="bottom"
     )
     profile = ss.get("scan_profile") or ""
     info_col.caption(
-        f"**{len(reels)}** unique Reels"
+        f"**{len(reels)}** unique items"
         + (f" · {profile}" if profile else "")
         + " · duplicates removed · captions appear after download"
     )
@@ -367,10 +418,12 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
         type="primary",
         disabled=not selected,
     ):
-        lookup = {reel["reel_id"]: reel for reel in reels}
-        chosen = [lookup[reel_id] for reel_id in selected if reel_id in lookup]
+        lookup = {
+            item_key(str(reel.get("platform") or "facebook"), reel["reel_id"]): reel for reel in reels
+        }
+        chosen = [lookup[key] for key in selected if key in lookup]
         counts = engine.add_reels(chosen, bitrate=settings.bitrate, skip_known=settings.skip_known)
-        parts = [f"{counts['added']} Reel(s) queued at {settings.bitrate} kbps"]
+        parts = [f"{counts['added']} item(s) queued at {settings.bitrate} kbps"]
         if counts["duplicate"]:
             parts.append(f"{counts['duplicate']} already queued")
         if counts["known"]:
@@ -383,7 +436,8 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
     for note in ss.get("scan_notes") or []:
         st.caption(f"ℹ️ {note}")
     st.caption(
-        "Only download content you have the right to use. Respect Facebook's terms and applicable copyright law."
+        "Only download content you have the right to use. Respect Facebook's and YouTube's terms and "
+        "applicable copyright law."
     )
 
 
@@ -394,9 +448,10 @@ def _render_job(engine: DownloadEngine, job: dict) -> None:
     with st.container(border=True):
         info_col, action_col = st.columns([4.4, 1.6])
         with info_col:
-            title = clean_text(job["caption"])[:120] or f"Reel {job['reel_id']}"
+            platform_label = platform_for(str(job.get("platform") or "facebook")).label
+            title = clean_text(job["caption"])[:120] or f"{platform_label} {job['reel_id']}"
             st.markdown(f"**{title}**")
-            details = [job["status_label"], f"{job['bitrate']} kbps"]
+            details = [job["status_label"], platform_label, f"{job['bitrate']} kbps"]
             if job["duration"]:
                 details.append(human_duration(job["duration"]))
             if job["status"] in ACTIVE_STATUSES:
@@ -478,7 +533,7 @@ def render_downloads(engine: DownloadEngine, db: HistoryDB) -> None:
 
     jobs = snapshot["jobs"]
     if not jobs:
-        st.info("The queue is empty. Select Reels in the Discover tab and add them to the queue.")
+        st.info("The queue is empty. Discover items in the Discover tab and add them to the queue.")
     else:
         for job in jobs:
             _render_job(engine, job)
@@ -515,6 +570,7 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
     display = pd.DataFrame(
         [
             {
+                "Platform": platform_for(str(row.get("platform") or "facebook")).label,
                 "File": row["filename"] or "—",
                 "Author": row["author"] or "—",
                 "Caption": (row["caption"] or "—")[:100],
@@ -523,7 +579,7 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
                 "Size": human_bytes(row["filesize"]),
                 "Status": row["status"],
                 "Saved": row["created_at"],
-                "Reel": row["url"],
+                "Link": row["url"],
             }
             for row in rows
         ]
@@ -532,7 +588,7 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
         display,
         hide_index=True,
         height=min(460, 80 + 35 * len(display)),
-        column_config={"Reel": st.column_config.LinkColumn("Reel", display_text="Open")},
+        column_config={"Link": st.column_config.LinkColumn("Link", display_text="Open")},
     )
 
     export_cols = st.columns([1, 3])
@@ -543,7 +599,9 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
         mime="text/csv",
         help="Metadata for every row currently listed, including transcripts.",
     )
-    export_cols[1].caption(f"{len(rows)} row(s). CSV includes Reel id, URL, caption, path, bitrate, transcript.")
+    export_cols[1].caption(
+        f"{len(rows)} row(s). CSV includes platform, item id, URL, caption, path, bitrate and transcript."
+    )
 
     with st.expander("Maintenance"):
         st.caption(f"Database file: {cfg.DB_PATH}")
@@ -675,8 +733,8 @@ def main() -> None:
 
     st.title("🎵 FB Reels Audio Extractor")
     st.caption(
-        "Scan a public Facebook profile or page, pick Reels, and save their audio as MP3 — "
-        "everything runs locally with Playwright, yt-dlp and FFmpeg."
+        "Discover public Facebook Reels or YouTube videos - one URL or a whole page/channel - and save "
+        "the audio as MP3. Everything runs locally with Playwright, yt-dlp and FFmpeg."
     )
     _show_notice()
     if not cfg.find_ffmpeg():

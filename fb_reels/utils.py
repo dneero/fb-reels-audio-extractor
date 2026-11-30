@@ -1,4 +1,4 @@
-"""Small shared helpers: URLs, filenames, rate limiting, formatting."""
+"""Small shared helpers: filenames, rate limiting, formatting, logging."""
 
 from __future__ import annotations
 
@@ -9,80 +9,12 @@ import threading
 import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from urllib.parse import urlparse
 
-FACEBOOK_HOSTS = {"facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.com", "www.fb.com"}
-_REEL_PATH_RE = re.compile(r"/(?:reel|reels)/(\d+)")
-_WATCH_RE = re.compile(r"[?&]v=(\d+)")
-_VIDEO_PATH_RE = re.compile(r"/videos/(?:[^/]+/)?(\d+)")
 _RESERVED_NAMES = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {
     f"lpt{i}" for i in range(1, 10)
 }
 _LOG_LOCK = threading.Lock()
 _LOGGER: logging.Logger | None = None
-
-
-# --------------------------------------------------------------------------- URLs
-
-
-def _host_ok(host: str) -> bool:
-    host = (host or "").lower().split(":")[0]
-    return host in FACEBOOK_HOSTS or host.endswith(".facebook.com")
-
-
-def reel_id_from_url(url: str) -> str | None:
-    """Extract the numeric Reel/Video id from any Facebook URL form."""
-    if not url:
-        return None
-    for pattern in (_REEL_PATH_RE, _VIDEO_PATH_RE, _WATCH_RE):
-        match = pattern.search(url)
-        if match:
-            return match.group(1)
-    return None
-
-
-def canonical_reel_url(reel_id: str) -> str:
-    return f"https://www.facebook.com/reel/{reel_id}"
-
-
-def parse_profile_url(url: str) -> tuple[str, str]:
-    """Validate a public profile/page URL.
-
-    Returns ``(clean_url, slug)`` where slug is the path segment used to build
-    the Reels tab URL. Raises ``ValueError`` with a user-friendly message.
-    """
-    raw = (url or "").strip()
-    if not raw:
-        raise ValueError("Enter a public Facebook profile or page URL.")
-    if not raw.lower().startswith(("http://", "https://")):
-        raw = "https://" + raw
-    parsed = urlparse(raw)
-    if not _host_ok(parsed.netloc):
-        raise ValueError("That does not look like a Facebook URL. Example: https://www.facebook.com/somepage")
-
-    segments = [s for s in parsed.path.split("/") if s]
-    if not segments:
-        raise ValueError("Use a profile or page URL, for example https://www.facebook.com/somepage")
-
-    # Reject direct reel / video URLs – discovery works from a profile or page.
-    if segments[0].lower() in {"reel", "reels", "watch", "video", "videos", "stories", "story"}:
-        raise ValueError("That is a single Reel link. Paste the profile or page URL instead.")
-
-    slug = segments[0]
-    if slug.lower() in {"login", "checkpoint", "privacy", "policies", "help", "settings", "home.php"}:
-        raise ValueError("That Facebook URL is not a public profile or page.")
-    if slug.lower() == "profile.php":
-        raise ValueError(
-            "Numeric profile.php links are not supported. Open the page in a browser and copy its "
-            "vanity URL (facebook.com/<name>) instead."
-        )
-
-    clean = f"https://www.facebook.com/{slug}"
-    return clean, slug
-
-
-def reels_tab_url(clean_profile_url: str) -> str:
-    return clean_profile_url.rstrip("/") + "/reels/"
 
 
 # ----------------------------------------------------------------------- filenames

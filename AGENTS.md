@@ -5,21 +5,23 @@ Guidance for contributors and coding agents working on FB Reels Audio Extractor.
 ## What this is
 
 A local Windows 11 app: a Streamlit dashboard, Playwright discovery, yt-dlp + FFmpeg MP3
-extraction and SQLite history. Everything runs on the user's machine. There is no cloud
-service, no paid AI API and no server beyond Streamlit bound to `127.0.0.1`.
+extraction and SQLite history. Discovery supports Facebook Reels and YouTube (channels
+and single videos). Everything runs on the user's machine. There is no cloud service, no
+paid AI API and no server beyond Streamlit bound to `127.0.0.1`.
 
 ## Project structure
 
 ```
 app.py                      Streamlit UI: sidebar + 4 tabs (Discover, Downloads, History, Settings)
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium/Whisper discovery
-fb_reels/scraper.py         Playwright discovery, login-gate detection, rate-limited scrolling
+fb_reels/platforms.py       Platform registry: detection, id parsing, single/collection targets
+fb_reels/scraper.py         Playwright discovery for Facebook and YouTube, login-gate detection
 fb_reels/downloader.py      yt-dlp download, FFmpeg MP3 extraction, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/db.py              SQLite history and CSV export
 fb_reels/naming.py          File naming from captions and transcripts
 fb_reels/transcriber.py     Optional local faster-whisper transcription
-fb_reels/utils.py           URL parsing, filename sanitising, rate limiter, logging
+fb_reels/utils.py           Filename sanitising, rate limiter, formatting, logging
 scripts/install_ffmpeg.ps1  FFmpeg download into vendor/ffmpeg/bin
 install.bat / run.bat       Automated setup and the one-click launcher
 docs/                       README screenshots
@@ -57,9 +59,13 @@ Minimum for any change:
 then load the app (HTTP 200 at `/`) and confirm the tab you touched renders without a
 Streamlit exception.
 
-- **Scraper changes** – call `scrape_profile(url, headless=False, ...)` against a real public page.
-  Expect roughly 50 Reels for an anonymous visitor and only about 10 tiles in headless mode, so
-  test with a visible browser. Login gates on some pages are normal, not bugs.
+- **Scraper changes** – call `discover("facebook", url, headless=False, ...)` against a real public
+  page and `discover("youtube", channel_url, headless=True, ...)` against a real channel. Expect
+  roughly 50 Reels for an anonymous Facebook visitor and only about 10 tiles in headless mode, so
+  test Facebook with a visible browser. Login gates on some pages are normal, not bugs.
+- **Platform changes** – exercise `fb_reels.platforms` directly: detection, `single_item` for
+  every supported URL shape, `collection_targets` for channels/profiles, and rejection of a
+  collection URL in single mode (it raises `ValueError`).
 - **Download changes** – exercise `download_audio` against a file served locally
   (`python -m http.server`) instead of a third-party site, and check the MP3 duration and bitrate
   with `ffprobe`.
@@ -68,9 +74,9 @@ Streamlit exception.
 ## No-login / no-bypass rule
 
 Never add: signing in, cookie import or export, user-agent or fingerprint spoofing, CAPTCHA
-solving, proxy rotation, or anything else meant to get around Facebook's access controls.
-If Facebook shows a login gate, discovery must stop and raise `ScrapeError` with a clear message
-that the UI displays. Scope is limited to public content a signed-out visitor can already see.
+solving, proxy rotation, or anything else meant to get around Facebook's or YouTube's access
+controls. If a site shows a login gate, discovery must stop and raise `ScrapeError` with a clear
+message that the UI displays. Scope is limited to public content a signed-out visitor can see.
 
 ## Conventions
 
@@ -79,7 +85,9 @@ that the UI displays. Scope is limited to public content a signed-out visitor ca
   through `engine.apply_settings`.
 - Downloads run on daemon worker threads. The UI reads state only via `engine.snapshot()` and
   changes it only through engine methods (`add_reels`, `pause_job`, `resume_job`, `retry_job`, ...).
-- History writes go through `HistoryDB`; keep the `(reel_id, bitrate)` upsert behaviour.
+- History writes go through `HistoryDB`; keep the `(platform, reel_id, bitrate)` upsert behaviour
+  and the `platform:media_id` dedupe key from `fb_reels.platforms.item_key`.
+- Platform-specific URL knowledge belongs in `fb_reels/platforms.py`, not in the UI or utils.
 - `.bat` files must stay CRLF (`.gitattributes` enforces it) and self-locate with `cd /d "%~dp0"`.
 - The version lives in `fb_reels/config.py` (`APP_VERSION`), `pyproject.toml` and `CHANGELOG.md`.
   Bump all three for a release and tag it `vX.Y.Z`.

@@ -1,14 +1,14 @@
 # 🎵 FB Reels Audio Extractor
 
-[![Version](https://img.shields.io/badge/version-1.0.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases/tag/v1.0.0)
+[![Version](https://img.shields.io/badge/version-1.1.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
-A local Windows 11 desktop app that turns **public** Facebook Reels into MP3 files.
-It uses a real browser (Playwright) for discovery, yt-dlp for downloading, FFmpeg for
-audio extraction, SQLite for history and Streamlit for the dashboard. Optional offline
-transcription and smart naming use local Whisper (`faster-whisper`). No paid APIs, no
-cloud services, no account required.
+A local Windows 11 desktop app that turns **public** Facebook Reels and **YouTube**
+videos into MP3 files. It uses a real browser (Playwright) for discovery, yt-dlp for
+downloading, FFmpeg for audio extraction, SQLite for history and Streamlit for the
+dashboard. Optional offline transcription and smart naming use local Whisper
+(`faster-whisper`). No paid APIs, no cloud services, no account required.
 
 ---
 
@@ -16,16 +16,20 @@ cloud services, no account required.
 
 | Requirement | How it works |
 | --- | --- |
-| Public profile / page URL | Accepts `facebook.com/<name>` and builds the public `/reels/` tab URL |
-| Discover Reels through permitted interactions | Chromium opens the page, accepts the cookie banner, scrolls like a visitor |
+| Two platforms | Platform selector: **Facebook** (Reels) and **YouTube** (Videos + Shorts) |
+| Single link or whole collection | Mode switch: *Single URL* converts one Reel/video, *Whole page / channel* scans all public items |
+| Facebook page URL | Accepts `facebook.com/<name>` and builds the public `/reels/` tab URL |
+| YouTube channel URL | Accepts `@handle`, `/channel/UC…`, `/c/…` and `/user/…`, then reads the Videos and Shorts tabs |
+| Single Reel / video link | Accepts `/reel/<id>`, `/watch?v=`, `/videos/…`, `youtu.be/<id>` and `/shorts/<id>` |
+| Discover through permitted interactions | Chromium opens the public page, accepts the cookie banner, scrolls like a visitor |
 | Automatic scrolling | Configurable scroll steps and delay, stops after 4 rounds with no new links |
-| Duplicate elimination | Reel ids are normalised and de-duplicated; queued/historical duplicates are skipped |
-| Preview before downloading | Sortable, selectable table with caption, author, id and history status |
+| Duplicate elimination | Items are keyed by `platform:id`, so the same id on two platforms stays distinct |
+| Preview before downloading | Sortable, selectable table with platform, title, views, author, id and history status |
 | Bulk selection | Checkbox column plus *Select all* / *Clear*, then one **Add to queue** button |
 | MP3 extraction | yt-dlp + FFmpeg `FFmpegExtractAudio` post-processor |
 | 128 / 192 / 256 / 320 kbps | Bitrate selector in the sidebar |
 | Real-time progress | Live fragment dashboard: per-Reel progress, speed, ETA, queue metrics, log |
-| SQLite history | `data/history.db`, upserted per Reel + bitrate |
+| SQLite history | `data/history.db`, upserted per platform + item + bitrate |
 | Pause / resume / retry | Per-job and global pause, resume continues the partial `.part` file, retry per job or all failed |
 | Custom output directory | Text field plus native Windows folder picker |
 | Optional local Whisper | faster-whisper (CPU, int8), used for transcription and naming; `.txt` sidecar optional |
@@ -38,9 +42,9 @@ cloud services, no account required.
 
 ## Screenshots
 
-**1 · Discover** — scan a public profile or page, then preview and select the unique Reels it finds.
+**1 · Discover** — pick a platform and mode, then scan a page/channel or paste a single link.
 
-![Discover tab: Facebook profile URL field, Scan Reels button and empty results notice](docs/discover.png)
+![Discover tab: platform and mode selectors, URL field and empty results notice](docs/discover.png)
 
 **2 · Downloads** — live progress, queue controls and the activity log, refreshed every two seconds.
 
@@ -71,10 +75,12 @@ Close the console window to stop the app.
 
 ## Usage
 
-1. **Discover** – paste a public profile or page URL (`https://www.facebook.com/somepage`),
-   press **Scan Reels**. Chromium opens visibly by default; keep the window untouched while
-   it scrolls. Every unique Reel link is listed once.
-2. **Select** – tick the Reels you want (or *Select all*) and press **Add to queue**.
+1. **Discover** – choose a **Platform** (Facebook or YouTube) and a mode. With
+   *Whole page / channel*, paste a public page or channel URL (`https://www.facebook.com/somepage`,
+   `https://www.youtube.com/@NASA`) and press **Scan**; Chromium opens visibly by default, so keep
+   the window untouched while it scrolls. With *Single URL*, paste one Reel or video link and press
+   **Add URL** — no browser is opened.
+2. **Select** – tick the items you want (or *Select all*) and press **Add to queue**.
 3. **Downloads** – watch live progress, pause/resume per Reel or everything, retry failures.
    MP3 files appear in the output folder (default `Music\FB Reels Audio Extractor`).
 4. **History** – browse recorded downloads and export the metadata as CSV.
@@ -104,11 +110,11 @@ Transcription and the FFmpeg conversion step are short and finish before a pause
 * Only **public** content is accessed. The app never logs in, never imports cookies and never
   attempts to defeat rate limits, CAPTCHAs or other anti-bot protections.
 * If Facebook shows a login wall, the scan stops and reports it. Reels that need a login
-  cannot be downloaded through this app.
+  cannot be downloaded through this app. Public YouTube channels need no sign-in.
 * Rate limiting defaults to 3 seconds between downloads with additional internal delays.
-* You are responsible for respecting Facebook's terms of service and copyright. Only download
-  content you have the right to use.
-* Facebook changes its markup frequently. If discovery stops working, update yt-dlp
+* You are responsible for respecting Facebook's and YouTube's terms of service and copyright.
+  Only download content you have the right to use.
+* Both sites change their markup frequently. If discovery stops working, update yt-dlp
   (`.venv\Scripts\pip install -U yt-dlp`) and keep the browser window visible during scans.
 * A signed-out visitor sees a limited grid: typically around 50 Reels per page, and only
   about 10 tiles when the browser runs headless (which is why the window is visible by
@@ -123,13 +129,14 @@ Transcription and the FFmpeg conversion step are short and finish before a pause
 ```
 app.py                      Streamlit dashboard (discovery, downloads, history, settings)
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium discovery
-fb_reels/scraper.py         Playwright discovery, login-wall detection, rate-limited scrolling
+fb_reels/platforms.py       Platform registry: URL detection, ids, single/collection targets
+fb_reels/scraper.py         Playwright discovery for Facebook and YouTube, login-wall detection
 fb_reels/downloader.py      yt-dlp download, FFmpeg MP3 extraction, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/transcriber.py     Optional local Whisper (faster-whisper)
 fb_reels/naming.py          Intelligent file naming
 fb_reels/db.py              SQLite history + CSV export
-fb_reels/utils.py           URL parsing, filename sanitising, rate limiter, logging
+fb_reels/utils.py           Filename sanitising, rate limiter, formatting, logging
 scripts/install_ffmpeg.ps1  FFmpeg downloader used by install.bat and the UI
 install.bat / run.bat       Automated setup and one-click launcher
 data/                       config.json, history.db, logs, temp work dirs, Whisper models
@@ -143,6 +150,8 @@ data/                       config.json, history.db, logs, temp work dirs, Whisp
 | `Chromium is not installed for Playwright` | Settings → **Install Playwright Chromium** |
 | `Facebook is asking for a login` | The page is not public; this app does not sign in |
 | `No public Reels were found` | Page has no Reels or Facebook served a limited page — retry with the browser visible |
+| `That does not look like a YouTube URL` | Use a channel URL (`youtube.com/@handle`) for a whole channel, or a video link for *Single URL* |
+| YouTube shows no titles | Scroll state differs by run; rescan, and update yt-dlp. Titles are read from the public grid |
 | Downloads fail with "Unable to extract" | Update yt-dlp: `.venv\Scripts\pip install -U yt-dlp` |
 | Port 8501 already in use | Close the other app, or run `run.bat` after editing the port |
 | Whisper is slow | Use a smaller model (`tiny`/`base`); the first run downloads the model into `data\models` |

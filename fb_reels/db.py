@@ -1,4 +1,4 @@
-"""SQLite download history."""
+"""SQLite download history (platform-aware)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS downloads (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     reel_id     TEXT NOT NULL,
+    platform    TEXT NOT NULL DEFAULT 'facebook',
     url         TEXT NOT NULL,
     author      TEXT DEFAULT '',
     caption     TEXT DEFAULT '',
@@ -29,8 +30,6 @@ CREATE TABLE IF NOT EXISTS downloads (
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_downloads_reel_bitrate
-    ON downloads(reel_id, bitrate);
 CREATE INDEX IF NOT EXISTS idx_downloads_status ON downloads(status);
 CREATE INDEX IF NOT EXISTS idx_downloads_updated ON downloads(updated_at);
 """
@@ -38,6 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_downloads_updated ON downloads(updated_at);
 COLUMNS = (
     "id",
     "reel_id",
+    "platform",
     "url",
     "author",
     "caption",
@@ -69,7 +69,21 @@ class HistoryDB:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
-            self._conn.commit()
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Add the platform column and rebuild the uniqueness index on old databases."""
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(downloads)")}
+        if "platform" not in columns:
+            self._conn.execute(
+                "ALTER TABLE downloads ADD COLUMN platform TEXT NOT NULL DEFAULT 'facebook'"
+            )
+        self._conn.execute("DROP INDEX IF EXISTS idx_downloads_reel_bitrate")
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_downloads_platform_reel_bitrate "
+            "ON downloads(platform, reel_id, bitrate)"
+        )
+        self._conn.commit()
 
     # ---------------------------------------------------------------- internals
 
@@ -90,6 +104,7 @@ class HistoryDB:
         *,
         reel_id: str,
         url: str,
+        platform: str = "facebook",
         author: str = "",
         caption: str = "",
         filename: str = "",
@@ -105,11 +120,11 @@ class HistoryDB:
         with self._cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO downloads (reel_id, url, author, caption, filename, file_path,
+                INSERT INTO downloads (reel_id, platform, url, author, caption, filename, file_path,
                                        bitrate, duration, filesize, transcript, status, error,
                                        created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(reel_id, bitrate) DO UPDATE SET
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(platform, reel_id, bitrate) DO UPDATE SET
                     url=excluded.url,
                     author=excluded.author,
                     caption=excluded.caption,
@@ -124,6 +139,7 @@ class HistoryDB:
                 """,
                 (
                     str(reel_id),
+                    platform or "facebook",
                     url,
                     author or "",
                     caption or "",
@@ -153,15 +169,19 @@ class HistoryDB:
 
     # -------------------------------------------------------------------- reads
 
-    def completed_reel_ids(self) -> set[str]:
-        with self._cursor() as cur:
-            cur.execute("SELECT DISTINCT reel_id FROM downloads WHERE status = 'done'")
-            return {row[0] for row in cur.fetchall()}
-
-    def completed_bitrates(self, reel_id: str) -> set[int]:
+    def completed_keys(self) -> set[str]:
+        """Keys in the form ``platform:media_id`` for every successful download."""
         with self._cursor() as cur:
             cur.execute(
-                "SELECT bitrate FROM downloads WHERE status = 'done' AND reel_id = ?", (str(reel_id),)
+                "SELECT DISTINCT platform || ':' || reel_id FROM downloads WHERE status = 'done'"
+            )
+            return {row[0] for row in cur.fetchall()}
+
+    def completed_bitrates(self, reel_id: str, platform: str = "facebook") -> set[int]:
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT bitrate FROM downloads WHERE status = 'done' AND reel_id = ? AND platform = ?",
+                (str(reel_id), platform),
             )
             return {int(row[0]) for row in cur.fetchall()}
 
@@ -212,6 +232,7 @@ def export_csv(rows: Iterable[dict[str, Any]]) -> str:
     import io
 
     fieldnames = [
+        "platform",
         "reel_id",
         "url",
         "author",
