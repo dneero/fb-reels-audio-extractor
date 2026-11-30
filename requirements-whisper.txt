@@ -1,0 +1,3 @@
+# Optional: fully local speech-to-text for transcription and smart file naming.
+# Install with: .venv\Scripts\pip install -r requirements-whisper.txt
+faster-whisper>=1.1.0

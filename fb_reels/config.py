@@ -1,0 +1,151 @@
+"""Application configuration, paths and tool discovery."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+APP_NAME = "FB Reels Audio Extractor"
+APP_VERSION = "1.0.0"
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+LOG_DIR = DATA_DIR / "logs"
+WORK_DIR = DATA_DIR / "work"
+MODEL_DIR = DATA_DIR / "models"
+CONFIG_PATH = DATA_DIR / "config.json"
+DB_PATH = DATA_DIR / "history.db"
+VENDOR_DIR = ROOT / "vendor"
+FFMPEG_DIR = VENDOR_DIR / "ffmpeg" / "bin"
+
+BITRATES = (128, 192, 256, 320)
+WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3")
+
+DEFAULT_OUTPUT_DIR = Path.home() / "Music" / APP_NAME
+
+
+@dataclass
+class Settings:
+    """User settings, persisted as JSON in ``data/config.json``."""
+
+    # Output
+    output_dir: str = str(DEFAULT_OUTPUT_DIR)
+    bitrate: int = 320
+    concurrency: int = 2
+    request_delay: float = 3.0
+    skip_known: bool = True
+
+    # Discovery
+    headless: bool = False
+    max_scrolls: int = 30
+    scroll_delay: float = 2.0
+
+    # Optional local Whisper
+    transcribe: bool = False
+    whisper_model: str = "base"
+    whisper_language: str = ""  # empty = auto detect
+    name_from_transcript: bool = True
+    keep_transcript: bool = True
+
+    def normalized(self) -> "Settings":
+        s = Settings(**asdict(self))
+        s.bitrate = int(s.bitrate) if int(s.bitrate) in BITRATES else 320
+        s.concurrency = max(1, min(4, int(s.concurrency)))
+        s.request_delay = max(0.0, min(120.0, float(s.request_delay)))
+        s.max_scrolls = max(1, min(300, int(s.max_scrolls)))
+        s.scroll_delay = max(0.5, min(20.0, float(s.scroll_delay)))
+        if s.whisper_model not in WHISPER_MODELS:
+            s.whisper_model = "base"
+        s.output_dir = str(s.output_dir or DEFAULT_OUTPUT_DIR).strip() or str(DEFAULT_OUTPUT_DIR)
+        s.whisper_language = (s.whisper_language or "").strip()
+        return s
+
+    def output_path(self) -> Path:
+        return Path(os.path.expandvars(os.path.expanduser(self.output_dir)))
+
+
+def ensure_dirs() -> None:
+    for path in (DATA_DIR, LOG_DIR, WORK_DIR, MODEL_DIR):
+        path.mkdir(parents=True, exist_ok=True)
+
+
+def load_settings() -> Settings:
+    ensure_dirs()
+    raw: dict = {}
+    if CONFIG_PATH.exists():
+        try:
+            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+    known = {f.name for f in fields(Settings)}
+    values = {k: v for k, v in raw.items() if k in known}
+    try:
+        return Settings(**values).normalized()
+    except TypeError:
+        return Settings()
+
+
+def save_settings(settings: Settings) -> None:
+    ensure_dirs()
+    payload = asdict(settings.normalized())
+    CONFIG_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def find_ffmpeg() -> str | None:
+    """Return the folder that contains ffmpeg(.exe), or None when unavailable."""
+    candidates = [
+        FFMPEG_DIR,
+        VENDOR_DIR / "ffmpeg",
+        ROOT / "ffmpeg" / "bin",
+    ]
+    for folder in candidates:
+        if (folder / "ffmpeg.exe").exists() or (folder / "ffmpeg").exists():
+            return str(folder)
+    found = shutil.which("ffmpeg")
+    if found:
+        return str(Path(found).parent)
+    try:  # optional convenience dependency, only used as a last resort
+        import imageio_ffmpeg  # type: ignore
+
+        return str(Path(imageio_ffmpeg.get_ffmpeg_exe()).parent)
+    except Exception:
+        return None
+
+
+def ffmpeg_version() -> str | None:
+    folder = find_ffmpeg()
+    if not folder:
+        return None
+    exe = Path(folder) / "ffmpeg.exe"
+    if not exe.exists():
+        exe = Path(folder) / "ffmpeg"
+    try:
+        import subprocess
+
+        out = subprocess.run(
+            [str(exe), "-version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        first = (out.stdout or "").splitlines()[0] if out.stdout else ""
+        return first.strip() or None
+    except Exception:
+        return None
+
+
+def playwright_browser_installed() -> bool:
+    """Best-effort check for a downloaded Playwright Chromium build."""
+    base = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or Path.home() / "AppData" / "Local" / "ms-playwright")
+    try:
+        return any(p.name.startswith("chromium-") for p in base.iterdir())
+    except OSError:
+        return False
+
+
+def db_path() -> Path:
+    return DB_PATH

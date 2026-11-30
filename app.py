@@ -1,0 +1,706 @@
+"""FB Reels Audio Extractor - local Streamlit dashboard."""
+
+from __future__ import annotations
+
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from fb_reels import config as cfg
+from fb_reels import transcriber
+from fb_reels.db import HistoryDB, export_csv
+from fb_reels.engine import ACTIVE_STATUSES, DownloadEngine
+from fb_reels.naming import clean_text
+from fb_reels.utils import (
+    human_bytes,
+    human_count,
+    human_duration,
+    human_speed,
+    open_in_explorer,
+    parse_profile_url,
+    write_log,
+)
+
+st.set_page_config(
+    page_title=cfg.APP_NAME,
+    page_icon="🎵",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+cfg.ensure_dirs()
+
+# --------------------------------------------------------------------------- resources
+
+
+@st.cache_resource(show_spinner=False)
+def get_db() -> HistoryDB:
+    return HistoryDB()
+
+
+@st.cache_resource(show_spinner=False)
+def get_engine() -> DownloadEngine:
+    engine = DownloadEngine(cfg.load_settings(), get_db())
+    engine.start()
+    return engine
+
+
+# ------------------------------------------------------------------------ scan thread
+
+
+class ScanRun:
+    """Runs discovery on a background thread so the dashboard can show progress."""
+
+    def __init__(self, url: str, settings: cfg.Settings) -> None:
+        self.url = url
+        self.settings = settings
+        self.events: queue.Queue[dict] = queue.Queue()
+        self.done = threading.Event()
+        self.outcome = None  # ScrapeOutcome
+        self.error = ""
+        self.started_at = time.time()
+        threading.Thread(target=self._work, name="fb-scan", daemon=True).start()
+
+    def _emit(self, stage: str, message: str, found: int) -> None:
+        self.events.put({"stage": stage, "message": message, "found": found})
+
+    def _work(self) -> None:
+        from fb_reels.scraper import scrape_profile
+
+        try:
+            self.outcome = scrape_profile(
+                self.url,
+                headless=self.settings.headless,
+                max_scrolls=self.settings.max_scrolls,
+                scroll_delay=self.settings.scroll_delay,
+                on_event=self._emit,
+            )
+        except Exception as exc:  # noqa: BLE001 - shown in the UI
+            self.error = str(exc)
+            write_log(f"Discovery failed for {self.url}: {exc}", "error")
+        finally:
+            self.done.set()
+
+
+# ------------------------------------------------------------------------- settings IO
+
+
+def _seed_widget_defaults(settings: cfg.Settings) -> None:
+    ss = st.session_state
+    defaults = {
+        "set_output_dir": settings.output_dir,
+        "set_bitrate": settings.bitrate,
+        "set_skip_known": settings.skip_known,
+        "set_concurrency": settings.concurrency,
+        "set_request_delay": settings.request_delay,
+        "set_headless": settings.headless,
+        "set_max_scrolls": settings.max_scrolls,
+        "set_scroll_delay": settings.scroll_delay,
+        "set_transcribe": settings.transcribe,
+        "set_whisper_model": settings.whisper_model,
+        "set_whisper_language": settings.whisper_language,
+        "set_name_from_transcript": settings.name_from_transcript,
+        "set_keep_transcript": settings.keep_transcript,
+    }
+    for key, value in defaults.items():
+        if key not in ss:
+            ss[key] = value
+
+
+def _current_settings() -> cfg.Settings:
+    ss = st.session_state
+    return cfg.Settings(
+        output_dir=ss["set_output_dir"],
+        bitrate=ss["set_bitrate"],
+        skip_known=bool(ss["set_skip_known"]),
+        concurrency=int(ss["set_concurrency"]),
+        request_delay=float(ss["set_request_delay"]),
+        headless=bool(ss["set_headless"]),
+        max_scrolls=int(ss["set_max_scrolls"]),
+        scroll_delay=float(ss["set_scroll_delay"]),
+        transcribe=bool(ss["set_transcribe"]),
+        whisper_model=ss["set_whisper_model"],
+        whisper_language=ss["set_whisper_language"],
+        name_from_transcript=bool(ss["set_name_from_transcript"]),
+        keep_transcript=bool(ss["set_keep_transcript"]),
+    ).normalized()
+
+
+def pick_folder(initial: str) -> str | None:
+    """Native Windows folder picker (PowerShell, no extra dependencies)."""
+    if sys.platform != "win32":
+        return None
+    start = initial if initial and Path(initial).is_dir() else str(Path.home())
+    safe_start = start.replace("'", "''")
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms | Out-Null\n"
+        "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog\n"
+        "$dialog.Description = 'Select the folder for extracted MP3 files'\n"
+        "$dialog.ShowNewFolderButton = $true\n"
+        f"$dialog.SelectedPath = '{safe_start}'\n"
+        "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
+        "{ Write-Output $dialog.SelectedPath }\n"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception as exc:  # noqa: BLE001
+        st.session_state["notice"] = f"Folder picker failed: {exc}"
+        return None
+    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+    return lines[-1] if lines else None
+
+
+def _browse_output_dir() -> None:
+    ss = st.session_state
+    path = pick_folder(str(ss.get("set_output_dir", "")))
+    if path:
+        ss["set_output_dir"] = path
+
+
+def _flash(message: str, kind: str = "success") -> None:
+    st.session_state["notice"] = (kind, message)
+
+
+def _show_notice() -> None:
+    notice = st.session_state.pop("notice", None)
+    if not notice:
+        return
+    if isinstance(notice, tuple):
+        kind, message = notice
+    else:
+        kind, message = "info", str(notice)
+    getattr(st, kind if kind in {"success", "info", "warning", "error"} else "info")(message)
+
+
+def _run_command(args: list[str], timeout: int = 1200) -> tuple[bool, str]:
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+    output = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
+    return proc.returncode == 0, output[-4000:]
+
+
+# ---------------------------------------------------------------------------- sidebar
+
+
+def render_sidebar(settings: cfg.Settings) -> None:
+    with st.sidebar:
+        st.markdown(f"## 🎵 {cfg.APP_NAME}")
+        st.caption("Public Facebook Reels → MP3, entirely on this PC.")
+        st.divider()
+        st.text_input("Output folder", key="set_output_dir")
+        cols = st.columns(2)
+        cols[0].button("Browse…", on_click=_browse_output_dir)
+        if cols[1].button("Open folder"):
+            open_in_explorer(st.session_state["set_output_dir"])
+        st.selectbox("MP3 bitrate (kbps)", options=cfg.BITRATES, key="set_bitrate")
+        st.checkbox("Skip Reels already in history", key="set_skip_known")
+        st.divider()
+        ffmpeg = cfg.find_ffmpeg()
+        st.caption(("✅ FFmpeg ready" if ffmpeg else "❌ FFmpeg missing — run install.bat"))
+        if st.button("Open data folder"):
+            open_in_explorer(cfg.DATA_DIR)
+        st.caption(f"v{cfg.APP_VERSION} · local only · no cloud APIs")
+
+
+# --------------------------------------------------------------------------- discover
+
+
+def _consume_scan(scan: ScanRun) -> None:
+    with st.status("Opening Facebook…", expanded=True) as status:
+        while not scan.done.is_set() or not scan.events.empty():
+            try:
+                event = scan.events.get(timeout=0.3)
+            except queue.Empty:
+                continue
+            st.write(event["message"])
+            status.update(label=event["message"])
+        status.update(label="Scan finished", state="complete", expanded=False)
+
+
+def _finish_scan(scan: ScanRun) -> None:
+    ss = st.session_state
+    ss["scan"] = None
+    if scan.error:
+        ss["scan_error"] = scan.error
+        ss["reels"] = []
+        ss["scan_notes"] = []
+        _flash(scan.error, "error")
+    else:
+        outcome = scan.outcome
+        reels = list(outcome.reels) if outcome else []
+        ss["reels"] = reels
+        ss["scan_profile"] = (outcome.profile_name if outcome else "") or ""
+        ss["scan_notes"] = list(outcome.notes) if outcome else []
+        ss["scan_error"] = ""
+        ss["scan_source"] = scan.url
+        _flash(f"Found {len(reels)} unique Reels.", "success")
+    st.rerun()
+
+
+def render_discover(engine: DownloadEngine, db: HistoryDB, settings: cfg.Settings) -> None:
+    ss = st.session_state
+    st.markdown("#### Discover public Reels")
+    scan = ss.get("scan")
+    scanning = scan is not None and not scan.done.is_set()
+
+    url_col, button_col = st.columns([4, 1], vertical_alignment="bottom")
+    url = url_col.text_input(
+        "Public Facebook profile or page URL",
+        key="scan_url",
+        placeholder="https://www.facebook.com/page.name",
+        disabled=scanning,
+    )
+    if button_col.button("🔍 Scan Reels", type="primary", disabled=scanning):
+        try:
+            parse_profile_url(url)
+        except ValueError as exc:
+            _flash(str(exc), "warning")
+        else:
+            ss["scan"] = ScanRun(url, settings)
+            ss["reels"] = []
+            ss["scan_error"] = ""
+            ss["scan_notes"] = []
+            ss["editor_version"] = ss.get("editor_version", 0) + 1
+        st.rerun()
+
+    st.caption(
+        "The scanner opens the public Reels tab in Chromium, scrolls like a normal visitor and "
+        "lists unique Reel links. It never signs in and never tries to defeat access controls."
+    )
+
+    scan = ss.get("scan")
+    if scan is not None:
+        if not scan.done.is_set():
+            _consume_scan(scan)
+        _finish_scan(scan)
+
+    if ss.get("scan_error"):
+        st.error(ss["scan_error"])
+
+    _render_reel_table(engine, db, settings)
+
+
+def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Settings) -> None:
+    ss = st.session_state
+    reels = ss.get("reels") or []
+    if not reels:
+        st.info(
+            "No Reels loaded yet. Scan a public profile or page above — only public content that "
+            "Facebook renders for a normal visitor is listed."
+        )
+        return
+
+    known = db.completed_reel_ids()
+    select_all = bool(ss.get("select_all_mode"))
+    rows = [
+        {
+            "Select": select_all,
+            "#": int(reel.get("order") or 0),
+            "Caption": clean_text(reel.get("caption", ""))[:160] or "—",
+            "Views": human_count(reel.get("views")),
+            "Author": reel.get("author") or "—",
+            "Reel ID": reel["reel_id"],
+            "History": "Downloaded" if reel["reel_id"] in known else "New",
+            "Link": reel["url"],
+        }
+        for reel in reels
+    ]
+    frame = pd.DataFrame(rows)
+    edited = st.data_editor(
+        frame,
+        key=f"reels_editor_{ss.get('editor_version', 0)}",
+        hide_index=True,
+        num_rows="fixed",
+        height=min(520, 80 + 35 * len(rows)),
+        column_config={
+            "Select": st.column_config.CheckboxColumn("Select", width="small"),
+            "#": st.column_config.NumberColumn("#", width="small"),
+            "Caption": st.column_config.TextColumn("Caption", width="large"),
+            "Views": st.column_config.TextColumn("Views", width="small"),
+            "Link": st.column_config.LinkColumn("Reel", display_text="Open on Facebook"),
+        },
+        disabled=["#", "Caption", "Views", "Author", "Reel ID", "History", "Link"],
+    )
+    selected = [str(value) for value in edited.loc[edited["Select"].astype(bool), "Reel ID"].tolist()]
+
+    action_col, select_col, clear_col, info_col = st.columns(
+        [2.2, 1, 1, 2.4], vertical_alignment="bottom"
+    )
+    profile = ss.get("scan_profile") or ""
+    info_col.caption(
+        f"**{len(reels)}** unique Reels"
+        + (f" · {profile}" if profile else "")
+        + " · duplicates removed · captions appear after download"
+    )
+    if select_col.button("Select all"):
+        ss["select_all_mode"] = True
+        ss["editor_version"] = ss.get("editor_version", 0) + 1
+        st.rerun()
+    if clear_col.button("Clear"):
+        ss["select_all_mode"] = False
+        ss["editor_version"] = ss.get("editor_version", 0) + 1
+        st.rerun()
+    if action_col.button(
+        f"⬇ Add {len(selected)} selected to queue",
+        type="primary",
+        disabled=not selected,
+    ):
+        lookup = {reel["reel_id"]: reel for reel in reels}
+        chosen = [lookup[reel_id] for reel_id in selected if reel_id in lookup]
+        counts = engine.add_reels(chosen, bitrate=settings.bitrate, skip_known=settings.skip_known)
+        parts = [f"{counts['added']} Reel(s) queued at {settings.bitrate} kbps"]
+        if counts["duplicate"]:
+            parts.append(f"{counts['duplicate']} already queued")
+        if counts["known"]:
+            parts.append(f"{counts['known']} already downloaded")
+        _flash(" · ".join(parts), "success")
+        ss["select_all_mode"] = False
+        ss["editor_version"] = ss.get("editor_version", 0) + 1
+        st.rerun()
+
+    for note in ss.get("scan_notes") or []:
+        st.caption(f"ℹ️ {note}")
+    st.caption(
+        "Only download content you have the right to use. Respect Facebook's terms and applicable copyright law."
+    )
+
+
+# -------------------------------------------------------------------------- downloads
+
+
+def _render_job(engine: DownloadEngine, job: dict) -> None:
+    with st.container(border=True):
+        info_col, action_col = st.columns([4.4, 1.6])
+        with info_col:
+            title = clean_text(job["caption"])[:120] or f"Reel {job['reel_id']}"
+            st.markdown(f"**{title}**")
+            details = [job["status_label"], f"{job['bitrate']} kbps"]
+            if job["duration"]:
+                details.append(human_duration(job["duration"]))
+            if job["status"] in ACTIVE_STATUSES:
+                if job["total_bytes"]:
+                    details.append(
+                        f"{human_bytes(job['downloaded_bytes'])} / {human_bytes(job['total_bytes'])}"
+                    )
+                elif job["downloaded_bytes"]:
+                    details.append(human_bytes(job["downloaded_bytes"]))
+                if job["speed"]:
+                    details.append(human_speed(job["speed"]))
+                if job["eta"]:
+                    details.append(f"ETA {human_duration(job['eta'])}")
+            st.caption(" · ".join(details))
+            st.progress(
+                min(max(float(job["progress"]), 0.0), 1.0),
+                text=f"{job['stage']} — {job['progress'] * 100:.0f}%",
+            )
+            if job["error"]:
+                st.error(job["error"], icon="⚠️")
+            elif job["status"] == "done" and job["file_path"]:
+                st.caption(f"Saved: {job['file_path']}")
+        with action_col:
+            row = st.columns(2)
+            slot = 0
+
+            def place(label: str, key: str, callback, **kwargs) -> None:
+                nonlocal slot
+                target = row[slot % 2]
+                slot += 1
+                target.button(label, key=key, on_click=callback, args=(job["job_id"],), **kwargs)
+
+            if job["status"] in {"queued", "preparing"}:
+                place("⏸ Pause", f"pause_{job['job_id']}", engine.pause_job)
+            elif job["status"] in ACTIVE_STATUSES:
+                place("⏸ Pause", f"pause_{job['job_id']}", engine.pause_job)
+            elif job["status"] == "paused":
+                place("▶ Resume", f"resume_{job['job_id']}", engine.resume_job)
+            if job["status"] in {"failed", "canceled"}:
+                place("↻ Retry", f"retry_{job['job_id']}", engine.retry_job)
+            if job["status"] not in {"done", "canceled", "failed"}:
+                place("✕ Cancel", f"cancel_{job['job_id']}", engine.cancel_job)
+            if job["status"] == "done" and job["file_path"]:
+                if row[slot % 2].button("📂 Folder", key=f"open_{job['job_id']}"):
+                    open_in_explorer(Path(job["file_path"]).parent)
+
+
+@st.fragment(run_every=2.0)
+def render_downloads(engine: DownloadEngine, db: HistoryDB) -> None:
+    snapshot = engine.snapshot()
+    st.markdown("#### Live progress")
+
+    metrics = st.columns(5)
+    metrics[0].metric("Active", snapshot["active"], f"limit {snapshot['concurrency']}")
+    metrics[1].metric("Queued / paused", snapshot["queued"])
+    metrics[2].metric("Completed", snapshot["done"])
+    metrics[3].metric("Failed", snapshot["failed"])
+    metrics[4].metric("Speed", human_speed(snapshot["speed"]))
+
+    controls = st.columns(5)
+    if controls[0].button("⏸ Pause all", disabled=snapshot["pause_all"] or not snapshot["total"]):
+        engine.pause_all()
+        st.rerun(scope="fragment")
+    if controls[1].button("▶ Resume all", disabled=not snapshot["pause_all"] and snapshot["paused"] == 0):
+        engine.resume_all()
+        st.rerun(scope="fragment")
+    if controls[2].button("↻ Retry failed", disabled=snapshot["failed"] == 0):
+        count = engine.retry_failed()
+        st.toast(f"{count} failed job(s) queued for retry.", icon="↻")
+        st.rerun(scope="fragment")
+    if controls[3].button("🧹 Clear finished", disabled=snapshot["done"] + snapshot["counts"].get("canceled", 0) == 0):
+        engine.clear_finished()
+        st.rerun(scope="fragment")
+    if controls[4].button("📂 Open output folder"):
+        open_in_explorer(cfg.load_settings().output_path())
+
+    if snapshot["pause_all"]:
+        st.warning("All downloads are paused. Press Resume all to continue where each Reel stopped.")
+
+    jobs = snapshot["jobs"]
+    if not jobs:
+        st.info("The queue is empty. Select Reels in the Discover tab and add them to the queue.")
+    else:
+        for job in jobs:
+            _render_job(engine, job)
+
+    with st.expander("Activity log", expanded=False):
+        st.code(engine.log_text(150) or "No activity yet.", language="text")
+
+
+# ---------------------------------------------------------------------------- history
+
+
+def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
+    st.markdown("#### Download history (SQLite)")
+    stats = db.stats()
+    cols = st.columns(4)
+    cols[0].metric("Completed", stats["done"])
+    cols[1].metric("Failed attempts", stats["failed"])
+    cols[2].metric("Audio stored", human_bytes(stats["total_size"]))
+    cols[3].metric("Database", "data/history.db")
+
+    filters = st.columns([2, 2, 1])
+    status = filters[0].selectbox(
+        "Filter by status", ["all", "done", "failed"], format_func=lambda v: v.title(), key="history_status"
+    )
+    search = filters[1].text_input("Search captions, authors, transcripts", key="history_search")
+    if filters[2].button("📂 Output folder"):
+        open_in_explorer(settings.output_path())
+
+    rows = db.rows(limit=2000, status=status, search=search or None)
+    if not rows:
+        st.info("No history yet. Completed downloads are recorded here automatically.")
+        return
+
+    display = pd.DataFrame(
+        [
+            {
+                "File": row["filename"] or "—",
+                "Author": row["author"] or "—",
+                "Caption": (row["caption"] or "—")[:100],
+                "kbps": row["bitrate"],
+                "Length": human_duration(row["duration"]),
+                "Size": human_bytes(row["filesize"]),
+                "Status": row["status"],
+                "Saved": row["created_at"],
+                "Reel": row["url"],
+            }
+            for row in rows
+        ]
+    )
+    st.dataframe(
+        display,
+        hide_index=True,
+        height=min(460, 80 + 35 * len(display)),
+        column_config={"Reel": st.column_config.LinkColumn("Reel", display_text="Open")},
+    )
+
+    export_cols = st.columns([1, 3])
+    export_cols[0].download_button(
+        "⬇ Export CSV",
+        data=export_csv(rows).encode("utf-8-sig"),
+        file_name=f"fb-reels-audio-{datetime.now():%Y%m%d-%H%M}.csv",
+        mime="text/csv",
+        help="Metadata for every row currently listed, including transcripts.",
+    )
+    export_cols[1].caption(f"{len(rows)} row(s). CSV includes Reel id, URL, caption, path, bitrate, transcript.")
+
+    with st.expander("Maintenance"):
+        st.caption(f"Database file: {cfg.DB_PATH}")
+        confirm = st.checkbox("I understand this deletes the history table contents", key="history_confirm")
+        if st.button("Delete all history", disabled=not confirm):
+            removed = db.delete_all()
+            _flash(f"Deleted {removed} history row(s).", "success")
+            st.rerun()
+
+
+# --------------------------------------------------------------------------- settings
+
+
+def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
+    st.markdown("#### Processing")
+    left, right = st.columns(2)
+    with left:
+        st.slider("Parallel downloads", min_value=1, max_value=4, step=1, key="set_concurrency")
+        st.slider("Maximum scroll steps while scanning", min_value=5, max_value=200, step=5, key="set_max_scrolls")
+        st.checkbox(
+            "Run the browser hidden (headless)",
+            key="set_headless",
+            help="Facebook serves a much smaller grid to a headless browser (about 10 Reels with no "
+            "scrolling), so keep this off unless you only need a quick sample.",
+        )
+    with right:
+        st.number_input(
+            "Seconds between downloads (rate limiting)",
+            min_value=0.0,
+            max_value=120.0,
+            step=0.5,
+            key="set_request_delay",
+            help="Minimum gap between Reels, also passed to yt-dlp as a request interval.",
+        )
+        st.number_input(
+            "Seconds between scrolls while scanning",
+            min_value=0.5,
+            max_value=20.0,
+            step=0.5,
+            key="set_scroll_delay",
+        )
+        st.caption(f"Output directory: `{settings.output_dir}`")
+
+    st.divider()
+    st.markdown("#### Optional local Whisper transcription")
+    st.caption(
+        "Transcription runs on this computer with faster-whisper. Models download once from HuggingFace "
+        "and are reused. No paid AI service is involved."
+    )
+    whisper_cols = st.columns([1.2, 1, 1.4])
+    whisper_cols[0].checkbox("Transcribe audio", key="set_transcribe")
+    whisper_cols[1].selectbox("Model", options=cfg.WHISPER_MODELS, key="set_whisper_model")
+    whisper_cols[2].text_input(
+        "Language (optional, e.g. en, de)", key="set_whisper_language", placeholder="auto detect"
+    )
+    naming_cols = st.columns(2)
+    naming_cols[0].checkbox(
+        "Use transcript for naming when the caption is empty",
+        key="set_name_from_transcript",
+        disabled=not st.session_state["set_transcribe"],
+    )
+    naming_cols[1].checkbox(
+        "Save a .txt transcript next to each MP3",
+        key="set_keep_transcript",
+        disabled=not st.session_state["set_transcribe"],
+    )
+
+    st.divider()
+    st.markdown("#### Diagnostics")
+    ffmpeg = cfg.find_ffmpeg()
+    diag = st.columns(3)
+    diag[0].markdown("**FFmpeg**  \n" + (f"✅ `{cfg.ffmpeg_version() or ffmpeg}`" if ffmpeg else "❌ not found"))
+    diag[1].markdown(
+        "**Playwright Chromium**  \n"
+        + ("✅ installed" if cfg.playwright_browser_installed() else "❌ run the installer below")
+    )
+    diag[2].markdown(
+        "**Local Whisper**  \n"
+        + ("✅ faster-whisper installed" if transcriber.is_available() else "⚠️ optional, not installed")
+    )
+    st.caption(f"Settings file: `{cfg.CONFIG_PATH}` · database: `{cfg.DB_PATH}`")
+
+    buttons = st.columns(3)
+    if buttons[0].button("🛠 Install / repair FFmpeg"):
+        with st.spinner("Downloading FFmpeg (about 120 MB)…"):
+            ok, output = _run_command(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(cfg.ROOT / "scripts" / "install_ffmpeg.ps1")]
+            )
+        st.success("FFmpeg is ready.") if ok else st.error("FFmpeg installation failed.")
+        st.code(output or "no output", language="text")
+    if buttons[1].button("🌐 Install Playwright Chromium"):
+        with st.spinner("Downloading Chromium…"):
+            ok, output = _run_command([sys.executable, "-m", "playwright", "install", "chromium"])
+        st.success("Chromium is ready.") if ok else st.error("Chromium installation failed.")
+        st.code(output or "no output", language="text")
+    if buttons[2].button("🗣 Install optional Whisper"):
+        with st.spinner("Installing faster-whisper…"):
+            ok, output = _run_command(
+                [sys.executable, "-m", "pip", "install", "-r", str(cfg.ROOT / "requirements-whisper.txt")]
+            )
+        st.success("Whisper is ready.") if ok else st.error("Whisper installation failed.")
+        st.code(output or "no output", language="text")
+
+    if st.button("🧹 Clear temporary download data"):
+        shutil.rmtree(cfg.WORK_DIR, ignore_errors=True)
+        cfg.ensure_dirs()
+        _flash("Temporary download data cleared. Partial files removed.", "success")
+        st.rerun()
+    st.caption("Restart the app after installing FFmpeg from a fresh machine if the sidebar still shows it missing.")
+
+
+# ------------------------------------------------------------------------------- main
+
+
+def main() -> None:
+    disk_settings = cfg.load_settings()
+    _seed_widget_defaults(disk_settings)
+    settings = _current_settings()
+
+    engine = get_engine()
+    engine.apply_settings(settings)
+    db = get_db()
+
+    if st.session_state.get("_saved_settings") != asdict(settings):
+        cfg.save_settings(settings)
+        st.session_state["_saved_settings"] = asdict(settings)
+
+    render_sidebar(settings)
+
+    st.title("🎵 FB Reels Audio Extractor")
+    st.caption(
+        "Scan a public Facebook profile or page, pick Reels, and save their audio as MP3 — "
+        "everything runs locally with Playwright, yt-dlp and FFmpeg."
+    )
+    _show_notice()
+    if not cfg.find_ffmpeg():
+        st.warning("FFmpeg was not found. Run install.bat, or use Settings → Install / repair FFmpeg.")
+
+    discover_tab, downloads_tab, history_tab, settings_tab = st.tabs(
+        ["1 · Discover", "2 · Downloads", "3 · History", "4 · Settings & Diagnostics"]
+    )
+    with discover_tab:
+        render_discover(engine, db, settings)
+    with downloads_tab:
+        render_downloads(engine, db)
+    with history_tab:
+        render_history(db, settings)
+    with settings_tab:
+        render_settings(engine, settings)
+
+    st.divider()
+    st.markdown(
+        "<div style='text-align:center; color:#8b8b8b; font-size:0.8rem; padding:0.4rem 0 1rem;'>"
+        f"© {datetime.now().year} {cfg.APP_NAME}. All rights reserved. · Powered by Meghdigital"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+main()

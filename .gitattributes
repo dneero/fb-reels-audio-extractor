@@ -1,0 +1,7 @@
+# Normalise text files in the repository
+* text=auto eol=lf
+
+# Windows scripts must keep CRLF line endings to run under cmd.exe
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

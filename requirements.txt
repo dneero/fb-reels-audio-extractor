@@ -1,0 +1,5 @@
+# Core runtime – installed automatically by install.bat
+streamlit>=1.41
+playwright>=1.49
+yt-dlp>=2024.12.13
+pandas>=2.2

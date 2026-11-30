@@ -1,0 +1,316 @@
+"""Download and MP3 extraction with yt-dlp + FFmpeg."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+ProgressCB = Callable[..., None]
+LogCB = Callable[[str, str], None]
+
+
+class PausedError(Exception):
+    """Raised from a yt-dlp progress hook when the user pauses a job."""
+
+
+class CanceledError(Exception):
+    """Raised from a yt-dlp progress hook when the user cancels a job."""
+
+
+class DownloadFailure(RuntimeError):
+    """A download failed for a reason we can explain to the user."""
+
+
+@dataclass
+class DownloadRequest:
+    url: str
+    reel_id: str
+    bitrate: int
+    workdir: Path
+    output_dir: Path
+    ffmpeg_path: str | None
+    author: str = ""
+    caption: str = ""
+    transcribe: bool = False
+    whisper_model: str = "base"
+    whisper_language: str | None = None
+    name_from_transcript: bool = True
+    keep_transcript: bool = True
+    sleep_interval: float = 1.0
+    extra: dict = field(default_factory=dict)
+
+
+class _YdlLogger:
+    """Route yt-dlp messages into the application log."""
+
+    def __init__(self, log: LogCB) -> None:
+        self._log = log
+
+    def debug(self, msg: str) -> None:
+        if msg.startswith("[debug]"):
+            return
+        self._log(str(msg), "debug")
+
+    def info(self, msg: str) -> None:
+        self._log(str(msg), "info")
+
+    def warning(self, msg: str) -> None:
+        self._log(str(msg), "warning")
+
+    def error(self, msg: str) -> None:
+        self._log(str(msg), "error")
+
+
+def _friendly_error(message: str) -> str:
+    text = (message or "").strip()
+    lowered = text.lower()
+    if "login" in lowered or "logged in" in lowered or "cookies" in lowered:
+        return (
+            "Facebook requires a login for this Reel, so it cannot be downloaded as public content. "
+            "This app does not bypass access restrictions."
+        )
+    if "private" in lowered or "not available" in lowered or "unavailable" in lowered:
+        return "This Reel is no longer public or has been removed."
+    if "unsupported url" in lowered or "unable to extract" in lowered:
+        return (
+            "yt-dlp could not read this Reel. Update yt-dlp (Settings tab) and try again; "
+            "Facebook changes its page structure frequently."
+        )
+    if "http error 429" in lowered or "too many requests" in lowered:
+        return "Facebook rate-limited the request. Increase the delay in Settings and retry later."
+    if "timed out" in lowered or "timeout" in lowered:
+        return "The connection timed out. Check your internet connection and retry."
+    return text.removeprefix("ERROR: ").strip() or "Download failed for an unknown reason."
+
+
+def _duration(info: dict) -> float:
+    try:
+        return float(info.get("duration") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def download_audio(
+    req: DownloadRequest,
+    *,
+    on_progress: ProgressCB,
+    should_pause: Callable[[], bool],
+    should_cancel: Callable[[], bool],
+    on_log: LogCB,
+) -> dict:
+    """Download a Reel, extract MP3 audio, optionally transcribe and place it in the output dir."""
+    try:
+        import yt_dlp
+    except ImportError as exc:  # pragma: no cover - install issue
+        raise DownloadFailure("yt-dlp is not installed. Run install.bat to set up the app.") from exc
+
+    if not req.ffmpeg_path:
+        raise DownloadFailure(
+            "FFmpeg was not found. Run install.bat (or Settings → Install FFmpeg) and try again."
+        )
+
+    req.workdir.mkdir(parents=True, exist_ok=True)
+    req.output_dir.mkdir(parents=True, exist_ok=True)
+
+    mp3_path = req.workdir / "source.mp3"
+    meta_path = req.workdir / "meta.json"
+    meta: dict = {}
+
+    if mp3_path.exists() and meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        on_log(f"Reusing already downloaded audio for reel {req.reel_id}.", "info")
+        on_progress(phase="finalize", stage="Finishing up", progress=0.9)
+    else:
+        meta = _download(req, on_progress=on_progress, should_pause=should_pause,
+                         should_cancel=should_cancel, on_log=on_log)
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    if not mp3_path.exists():
+        leftovers = sorted(p.name for p in req.workdir.iterdir() if p.is_file())
+        raise DownloadFailure(
+            "FFmpeg did not produce an MP3 file. Details: " + (", ".join(leftovers) or "no files")
+        )
+
+    if should_cancel():
+        raise CanceledError()
+    if should_pause():
+        raise PausedError()
+
+    # ---------------------------------------------------------------- transcript
+    transcript = ""
+    if req.transcribe:
+        from . import transcriber
+
+        if not transcriber.is_available():
+            on_log("Whisper is not installed - skipping transcription for this Reel.", "warning")
+        else:
+            on_progress(
+                phase="transcribe",
+                stage=f"Transcribing locally with Whisper ({req.whisper_model})",
+                progress=0.92,
+                downloaded=mp3_path.stat().st_size,
+                total=mp3_path.stat().st_size,
+            )
+            try:
+                result = transcriber.transcribe(
+                    mp3_path,
+                    model_size=req.whisper_model,
+                    language=req.whisper_language,
+                    on_log=on_log,
+                )
+                transcript = result.get("text", "")
+                on_log(f"Transcribed {len(transcript)} characters.", "info")
+            except Exception as exc:  # transcription is optional – never fail the download
+                on_log(f"Transcription failed, keeping the audio anyway: {exc}", "warning")
+
+    if should_cancel():
+        raise CanceledError()
+
+    # --------------------------------------------------------------- intelligent name
+    from .naming import build_filename
+    from .utils import unique_path
+
+    base_name = build_filename(
+        author=req.author or meta.get("uploader", ""),
+        caption=req.caption or meta.get("title", ""),
+        transcript=transcript,
+        reel_id=req.reel_id,
+        upload_date=meta.get("upload_date"),
+        use_transcript=req.name_from_transcript,
+    )
+    on_progress(phase="finalize", stage="Writing MP3", progress=0.98)
+    final_path = unique_path(req.output_dir, base_name, ".mp3")
+    shutil.move(str(mp3_path), str(final_path))
+
+    if req.keep_transcript and transcript:
+        try:
+            final_path.with_suffix(".txt").write_text(transcript, encoding="utf-8")
+        except OSError as exc:
+            on_log(f"Could not write the transcript file: {exc}", "warning")
+
+    try:
+        size = final_path.stat().st_size
+    except OSError:
+        size = 0
+
+    on_progress(phase="finalize", stage="Done", progress=1.0, downloaded=size, total=size, speed=0)
+    return {
+        "file_path": str(final_path),
+        "filename": final_path.name,
+        "duration": _duration(meta),
+        "filesize": size,
+        "transcript": transcript,
+        "author": req.author or meta.get("uploader", ""),
+        "caption": req.caption or meta.get("title", ""),
+    }
+
+
+def _download(
+    req: DownloadRequest,
+    *,
+    on_progress: ProgressCB,
+    should_pause: Callable[[], bool],
+    should_cancel: Callable[[], bool],
+    on_log: LogCB,
+) -> dict:
+    import yt_dlp
+
+    def hook(status: dict) -> None:
+        # Raising from the hook aborts the transfer cleanly and keeps the .part file,
+        # so resuming continues where it stopped instead of starting over.
+        if should_cancel():
+            raise CanceledError()
+        if should_pause():
+            raise PausedError()
+        state = status.get("status")
+        if state == "downloading":
+            total = status.get("total_bytes") or status.get("total_bytes_estimate") or 0
+            downloaded = status.get("downloaded_bytes") or 0
+            fraction = (downloaded / total) if total else 0.0
+            on_progress(
+                phase="download",
+                stage="Downloading audio",
+                progress=0.04 + 0.84 * min(max(fraction, 0.0), 1.0),
+                downloaded=int(downloaded or 0),
+                total=int(total or 0),
+                speed=float(status.get("speed") or 0.0),
+                eta=status.get("eta"),
+            )
+        elif state == "finished":
+            size = int(status.get("downloaded_bytes") or 0)
+            on_progress(
+                phase="convert",
+                stage="Extracting MP3 with FFmpeg",
+                progress=0.9,
+                downloaded=size,
+                total=size,
+                speed=0,
+                eta=None,
+            )
+
+    sleep_interval = max(0.0, float(req.sleep_interval or 0))
+    options = {
+        "format": "bestaudio/best",
+        "outtmpl": str(req.workdir / "source.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "no_color": True,
+        "overwrites": True,
+        "continuedl": True,
+        "windowsfilenames": True,
+        "socket_timeout": 30,
+        "retries": 3,
+        "fragment_retries": 3,
+        "extractor_retries": 3,
+        "ffmpeg_location": req.ffmpeg_path,
+        "postprocessors": [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": str(int(req.bitrate)),
+            }
+        ],
+        "progress_hooks": [hook],
+        "logger": _YdlLogger(on_log),
+        "sleep_interval_requests": sleep_interval,
+        "sleep_interval": sleep_interval,
+        "max_sleep_interval": max(sleep_interval, sleep_interval * 2),
+    }
+
+    on_progress(phase="download", stage="Contacting Facebook", progress=0.02, speed=0, eta=None)
+
+    info: dict = {}
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(req.url, download=True) or {}
+            if isinstance(info, dict) and info.get("entries"):
+                entries = list(info.get("entries") or [])
+                info = entries[0] if entries else info
+    except (PausedError, CanceledError):
+        raise
+    except yt_dlp.utils.DownloadError as exc:
+        raise DownloadFailure(_friendly_error(str(exc))) from exc
+    except Exception as exc:  # noqa: BLE001 - surfaced to the dashboard
+        raise DownloadFailure(_friendly_error(str(exc))) from exc
+
+    if should_cancel():
+        raise CanceledError()
+
+    return {
+        "title": info.get("title") or "",
+        "uploader": info.get("uploader") or info.get("channel") or "",
+        "description": (info.get("description") or "")[:2000],
+        "duration": _duration(info),
+        "upload_date": info.get("upload_date") or "",
+        "webpage_url": info.get("webpage_url") or req.url,
+        "thumbnail": info.get("thumbnail") or "",
+        "id": str(info.get("id") or req.reel_id),
+    }

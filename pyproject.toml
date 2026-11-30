@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fb-reels-audio-extractor"
+version = "1.0.0"
+description = "Local Windows app that extracts MP3 audio from public Facebook Reels"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 110
