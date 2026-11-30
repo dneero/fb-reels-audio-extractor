@@ -36,6 +36,22 @@ cloud services, no account required.
 
 ---
 
+## Screenshots
+
+**1 · Discover** — scan a public profile or page, then preview and select the unique Reels it finds.
+
+![Discover tab: Facebook profile URL field, Scan Reels button and empty results notice](docs/discover.png)
+
+**2 · Downloads** — live progress, queue controls and the activity log, refreshed every two seconds.
+
+![Downloads tab: active, queued, completed and failed counters with pause, resume and retry controls](docs/downloads.png)
+
+**3 · Settings & Diagnostics** — parallelism, rate limiting, scroll behaviour, optional local Whisper and one-click tool installers.
+
+![Settings tab: processing sliders, Whisper options and FFmpeg, Chromium and Whisper diagnostics](docs/settings.png)
+
+---
+
 ## Installation
 
 1. Install **Python 3.10+** for Windows (tick *Add python.exe to PATH*).
