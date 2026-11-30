@@ -3,7 +3,9 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.0] - 2026-11-30
+
+Instagram joins the platform selector, and a resumed video recovers instead of failing.
 
 ### Added
 

@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 APP_NAME = "Universal Web Media Extractor"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
