@@ -1,4 +1,4 @@
-"""Download and MP3 extraction with yt-dlp + FFmpeg."""
+"""Download with yt-dlp: MP3 audio extraction or MP4 video, using FFmpeg."""
 
 from __future__ import annotations
 
@@ -32,6 +32,8 @@ class DownloadRequest:
     workdir: Path
     output_dir: Path
     ffmpeg_path: str | None
+    format: str = "mp3"
+    video_quality: int = 720
     author: str = ""
     caption: str = ""
     transcribe: bool = False
@@ -41,6 +43,10 @@ class DownloadRequest:
     keep_transcript: bool = True
     sleep_interval: float = 1.0
     extra: dict = field(default_factory=dict)
+
+    @property
+    def is_video(self) -> bool:
+        return (self.format or "mp3").lower() == "mp4"
 
 
 class _YdlLogger:
@@ -101,7 +107,7 @@ def download_audio(
     should_cancel: Callable[[], bool],
     on_log: LogCB,
 ) -> dict:
-    """Download a Reel, extract MP3 audio, optionally transcribe and place it in the output dir."""
+    """Download one item as MP3 audio or MP4 video, optionally transcribe, and place it in the output dir."""
     try:
         import yt_dlp
     except ImportError as exc:  # pragma: no cover - install issue
@@ -115,26 +121,28 @@ def download_audio(
     req.workdir.mkdir(parents=True, exist_ok=True)
     req.output_dir.mkdir(parents=True, exist_ok=True)
 
-    mp3_path = req.workdir / "source.mp3"
+    suffix = ".mp4" if req.is_video else ".mp3"
+    media_path = req.workdir / f"source{suffix}"
     meta_path = req.workdir / "meta.json"
     meta: dict = {}
 
-    if mp3_path.exists() and meta_path.exists():
+    if media_path.exists() and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
-        on_log(f"Reusing already downloaded audio for reel {req.reel_id}.", "info")
+        on_log(f"Reusing already downloaded file for reel {req.reel_id}.", "info")
         on_progress(phase="finalize", stage="Finishing up", progress=0.9)
     else:
         meta = _download(req, on_progress=on_progress, should_pause=should_pause,
                          should_cancel=should_cancel, on_log=on_log)
         meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
-    if not mp3_path.exists():
+    if not media_path.exists():
         leftovers = sorted(p.name for p in req.workdir.iterdir() if p.is_file())
         raise DownloadFailure(
-            "FFmpeg did not produce an MP3 file. Details: " + (", ".join(leftovers) or "no files")
+            f"FFmpeg did not produce an {suffix.lstrip('.').upper()} file. Details: "
+            + (", ".join(leftovers) or "no files")
         )
 
     if should_cancel():
@@ -154,12 +162,12 @@ def download_audio(
                 phase="transcribe",
                 stage=f"Transcribing locally with Whisper ({req.whisper_model})",
                 progress=0.92,
-                downloaded=mp3_path.stat().st_size,
-                total=mp3_path.stat().st_size,
+                downloaded=media_path.stat().st_size,
+                total=media_path.stat().st_size,
             )
             try:
                 result = transcriber.transcribe(
-                    mp3_path,
+                    media_path,
                     model_size=req.whisper_model,
                     language=req.whisper_language,
                     on_log=on_log,
@@ -184,9 +192,9 @@ def download_audio(
         upload_date=meta.get("upload_date"),
         use_transcript=req.name_from_transcript,
     )
-    on_progress(phase="finalize", stage="Writing MP3", progress=0.98)
-    final_path = unique_path(req.output_dir, base_name, ".mp3")
-    shutil.move(str(mp3_path), str(final_path))
+    on_progress(phase="finalize", stage=f"Writing {suffix.lstrip('.').upper()}", progress=0.98)
+    final_path = unique_path(req.output_dir, base_name, suffix)
+    shutil.move(str(media_path), str(final_path))
 
     if req.keep_transcript and transcript:
         try:
@@ -205,6 +213,7 @@ def download_audio(
         "filename": final_path.name,
         "duration": _duration(meta),
         "filesize": size,
+        "format": req.format,
         "transcript": transcript,
         "author": req.author or meta.get("uploader", ""),
         "caption": req.caption or meta.get("title", ""),
@@ -235,7 +244,7 @@ def _download(
             fraction = (downloaded / total) if total else 0.0
             on_progress(
                 phase="download",
-                stage="Downloading audio",
+                stage="Downloading video" if req.is_video else "Downloading audio",
                 progress=0.04 + 0.84 * min(max(fraction, 0.0), 1.0),
                 downloaded=int(downloaded or 0),
                 total=int(total or 0),
@@ -246,7 +255,7 @@ def _download(
             size = int(status.get("downloaded_bytes") or 0)
             on_progress(
                 phase="convert",
-                stage="Extracting MP3 with FFmpeg",
+                stage="Merging MP4 with FFmpeg" if req.is_video else "Extracting MP3 with FFmpeg",
                 progress=0.9,
                 downloaded=size,
                 total=size,
@@ -255,8 +264,26 @@ def _download(
             )
 
     sleep_interval = max(0.0, float(req.sleep_interval or 0))
+    if req.is_video:
+        height = int(req.video_quality or 0)
+        limit = f"[height<={height}]" if height else ""
+        selector = (
+            f"bv*{limit}[ext=mp4]+ba[ext=m4a]/b{limit}[ext=mp4]/"
+            f"bv*{limit}+ba/b{limit}/b"
+        )
+        postprocessors: list[dict] = []
+    else:
+        selector = "bestaudio/best"
+        postprocessors = [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": str(int(req.bitrate)),
+            }
+        ]
     options = {
-        "format": "bestaudio/best",
+        "format": selector,
+        "merge_output_format": "mp4",
         "outtmpl": str(req.workdir / "source.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
@@ -271,13 +298,7 @@ def _download(
         "fragment_retries": 3,
         "extractor_retries": 3,
         "ffmpeg_location": req.ffmpeg_path,
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": str(int(req.bitrate)),
-            }
-        ],
+        "postprocessors": postprocessors,
         "progress_hooks": [hook],
         "logger": _YdlLogger(on_log),
         "sleep_interval_requests": sleep_interval,
@@ -285,7 +306,7 @@ def _download(
         "max_sleep_interval": max(sleep_interval, sleep_interval * 2),
     }
 
-    on_progress(phase="download", stage="Contacting Facebook", progress=0.02, speed=0, eta=None)
+    on_progress(phase="download", stage="Contacting the site", progress=0.02, speed=0, eta=None)
 
     info: dict = {}
     try:

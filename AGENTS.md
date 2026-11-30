@@ -16,7 +16,7 @@ app.py                      Streamlit UI: sidebar + 4 tabs (Discover, Downloads,
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium/Whisper discovery
 fb_reels/platforms.py       Platform registry: detection, id parsing, single/collection targets
 fb_reels/scraper.py         Playwright discovery for Facebook and YouTube, login-gate detection
-fb_reels/downloader.py      yt-dlp download, FFmpeg MP3 extraction, pause/cancel hooks
+fb_reels/downloader.py      yt-dlp download, MP3 extraction / MP4 merge, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/db.py              SQLite history and CSV export
 fb_reels/naming.py          File naming from captions and transcripts
@@ -68,7 +68,8 @@ Streamlit exception.
   collection URL in single mode (it raises `ValueError`).
 - **Download changes** – exercise `download_audio` against a file served locally
   (`python -m http.server`) instead of a third-party site, and check the MP3 duration and bitrate
-  with `ffprobe`.
+  with `ffprobe`. For MP4, pass `format="mp4"`/`video_quality=360` and confirm one merged file with
+  a video and an audio stream whose height is within the requested limit.
 - **Queue changes** – stub `fb_reels.engine.download_audio` to test pause/resume/retry without network.
 
 ## No-login / no-bypass rule
@@ -85,8 +86,11 @@ message that the UI displays. Scope is limited to public content a signed-out vi
   through `engine.apply_settings`.
 - Downloads run on daemon worker threads. The UI reads state only via `engine.snapshot()` and
   changes it only through engine methods (`add_reels`, `pause_job`, `resume_job`, `retry_job`, ...).
-- History writes go through `HistoryDB`; keep the `(platform, reel_id, bitrate)` upsert behaviour
-  and the `platform:media_id` dedupe key from `fb_reels.platforms.item_key`.
+- History writes go through `HistoryDB`; keep the `(platform, reel_id, format, bitrate)` upsert
+  behaviour and the `platform:media_id` dedupe key from `fb_reels.platforms.item_key`. The `bitrate`
+  column holds the MP3 bitrate for audio rows and the height (e.g. 720) for video rows.
+- Output format lives in `config.FORMATS` (`mp3`/`mp4`) and `config.VIDEO_QUALITIES`; the downloader
+  branches on `DownloadRequest.is_video`. Keep MP3 and MP4 downloads separate in history.
 - Platform-specific URL knowledge belongs in `fb_reels/platforms.py`, not in the UI or utils.
 - `.bat` files must stay CRLF (`.gitattributes` enforces it) and self-locate with `cd /d "%~dp0"`.
 - The version lives in `fb_reels/config.py` (`APP_VERSION`), `pyproject.toml` and `CHANGELOG.md`.

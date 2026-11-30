@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 APP_NAME = "FB Reels Audio Extractor"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -22,6 +22,9 @@ VENDOR_DIR = ROOT / "vendor"
 FFMPEG_DIR = VENDOR_DIR / "ffmpeg" / "bin"
 
 BITRATES = (128, 192, 256, 320)
+FORMATS = ("mp3", "mp4")
+FORMAT_LABELS = {"mp3": "MP3 (audio)", "mp4": "MP4 (video)"}
+VIDEO_QUALITIES = (360, 480, 720, 1080, 0)  # 0 = best stream the site serves
 WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3")
 
 DEFAULT_OUTPUT_DIR = Path.home() / "Music" / APP_NAME
@@ -34,6 +37,8 @@ class Settings:
     # Output
     output_dir: str = str(DEFAULT_OUTPUT_DIR)
     bitrate: int = 320
+    format: str = "mp3"
+    video_quality: int = 720
     concurrency: int = 2
     request_delay: float = 3.0
     skip_known: bool = True
@@ -53,6 +58,10 @@ class Settings:
     def normalized(self) -> "Settings":
         s = Settings(**asdict(self))
         s.bitrate = int(s.bitrate) if int(s.bitrate) in BITRATES else 320
+        s.format = s.format if s.format in FORMATS else "mp3"
+        s.video_quality = (
+            int(s.video_quality) if int(s.video_quality) in VIDEO_QUALITIES else 720
+        )
         s.concurrency = max(1, min(4, int(s.concurrency)))
         s.request_delay = max(0.0, min(120.0, float(s.request_delay)))
         s.max_scrolls = max(1, min(300, int(s.max_scrolls)))
@@ -65,6 +74,21 @@ class Settings:
 
     def output_path(self) -> Path:
         return Path(os.path.expandvars(os.path.expanduser(self.output_dir)))
+
+
+def format_label(fmt: str) -> str:
+    return FORMAT_LABELS.get(str(fmt or "mp3"), str(fmt).upper())
+
+
+def quality_label(height: int) -> str:
+    return "Best available" if not int(height or 0) else f"{int(height)}p"
+
+
+def quality_summary(fmt: str, bitrate: int, video_quality: int) -> str:
+    """Human label for the chosen output quality ("320 kbps" or "720p")."""
+    if fmt == "mp4":
+        return quality_label(video_quality)
+    return f"{int(bitrate)} kbps"
 
 
 def ensure_dirs() -> None:

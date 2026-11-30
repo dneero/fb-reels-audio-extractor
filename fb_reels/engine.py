@@ -44,6 +44,13 @@ STATUS_LABELS = {
 }
 
 
+def _history_bitrate(snapshot: dict[str, Any]) -> int:
+    """History rows store the MP3 bitrate, or the MP4 height, as the quality key."""
+    if snapshot.get("format") == "mp4":
+        return int(snapshot.get("video_quality") or 0)
+    return int(snapshot.get("bitrate") or 0)
+
+
 @dataclass
 class Job:
     job_id: str
@@ -53,6 +60,8 @@ class Job:
     author: str = ""
     caption: str = ""
     bitrate: int = 320
+    format: str = "mp3"
+    video_quality: int = 720
     status: str = "queued"
     phase: str = ""
     stage: str = "Queued"
@@ -81,6 +90,8 @@ class Job:
             "author": self.author,
             "caption": self.caption,
             "bitrate": self.bitrate,
+            "format": self.format,
+            "video_quality": self.video_quality,
             "status": self.status,
             "status_label": STATUS_LABELS.get(self.status, self.status.title()),
             "stage": self.stage,
@@ -160,23 +171,27 @@ class DownloadEngine:
         reels: Iterable[dict[str, Any]],
         *,
         bitrate: int | None = None,
+        format: str | None = None,
+        video_quality: int | None = None,
         skip_known: bool = True,
     ) -> dict[str, int]:
         bitrate = int(bitrate or self._settings.bitrate)
+        fmt = str(format or getattr(self._settings, "format", "mp3"))
+        quality = int(video_quality or getattr(self._settings, "video_quality", 720))
         added = duplicate = known = 0
         with self._cond:
             queued_keys = {
-                item_key(job.platform, job.reel_id)
+                f"{item_key(job.platform, job.reel_id)}:{job.format}"
                 for job in self._jobs.values()
                 if job.status not in {"done", "canceled"}
             }
-            known_keys = self._db.completed_keys() if skip_known else set()
+            known_keys = self._db.completed_keys(fmt) if skip_known else set()
             for reel in reels:
                 reel_id = str(reel.get("reel_id") or "").strip()
                 if not reel_id:
                     continue
                 platform = str(reel.get("platform") or "facebook")
-                key = item_key(platform, reel_id)
+                key = f"{item_key(platform, reel_id)}:{fmt}"
                 if key in queued_keys:
                     duplicate += 1
                     continue
@@ -191,6 +206,8 @@ class DownloadEngine:
                     author=(reel.get("author") or "").strip(),
                     caption=(reel.get("caption") or "").strip(),
                     bitrate=bitrate,
+                    format=fmt,
+                    video_quality=quality,
                 )
                 self._jobs[job.job_id] = job
                 self._order.append(job.job_id)
@@ -198,7 +215,8 @@ class DownloadEngine:
                 added += 1
             self._cond.notify_all()
         if added:
-            self.log(f"Queued {added} item(s) at {bitrate} kbps.", "info")
+            quality_text = config.quality_summary(fmt, bitrate, quality)
+            self.log(f"Queued {added} {fmt.upper()} item(s) at {quality_text}.", "info")
         if duplicate:
             self.log(f"Skipped {duplicate} item(s) already in the queue.", "info")
         if known:
@@ -386,7 +404,8 @@ class DownloadEngine:
         if job.cancel_flag.is_set():
             raise CanceledError()
 
-        self.log(f"Starting {job.platform} item {job.reel_id} ({job.bitrate} kbps).", "info")
+        quality_text = config.quality_summary(job.format, job.bitrate, job.video_quality)
+        self.log(f"Starting {job.platform} item {job.reel_id} ({job.format.upper()} {quality_text}).", "info")
         with self._lock:
             job.status = "downloading"
             job.stage = "Contacting Facebook"
@@ -398,6 +417,8 @@ class DownloadEngine:
             url=job.url,
             reel_id=job.reel_id,
             bitrate=job.bitrate,
+            format=job.format,
+            video_quality=job.video_quality,
             workdir=config.WORK_DIR / job.reel_id,
             output_dir=Path(settings.output_path()),
             ffmpeg_path=config.find_ffmpeg(),
@@ -441,12 +462,13 @@ class DownloadEngine:
             self._db.record(
                 reel_id=snapshot["reel_id"],
                 platform=snapshot["platform"],
+                format=snapshot["format"],
                 url=snapshot["url"],
                 author=snapshot["author"],
                 caption=snapshot["caption"],
                 filename=snapshot["filename"],
                 file_path=snapshot["file_path"],
-                bitrate=snapshot["bitrate"],
+                bitrate=_history_bitrate(snapshot),
                 duration=snapshot["duration"],
                 filesize=int(result.get("filesize") or snapshot["downloaded_bytes"] or 0),
                 transcript=snapshot["transcript"],
@@ -509,10 +531,11 @@ class DownloadEngine:
             self._db.record(
                 reel_id=snapshot["reel_id"],
                 platform=snapshot["platform"],
+                format=snapshot["format"],
                 url=snapshot["url"],
                 author=snapshot["author"],
                 caption=snapshot["caption"],
-                bitrate=snapshot["bitrate"],
+                bitrate=_history_bitrate(snapshot),
                 status="failed",
                 error=error,
             )

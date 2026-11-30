@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS downloads (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     reel_id     TEXT NOT NULL,
     platform    TEXT NOT NULL DEFAULT 'facebook',
+    format      TEXT NOT NULL DEFAULT 'mp3',
     url         TEXT NOT NULL,
     author      TEXT DEFAULT '',
     caption     TEXT DEFAULT '',
@@ -38,6 +39,7 @@ COLUMNS = (
     "id",
     "reel_id",
     "platform",
+    "format",
     "url",
     "author",
     "caption",
@@ -72,16 +74,19 @@ class HistoryDB:
             self._migrate()
 
     def _migrate(self) -> None:
-        """Add the platform column and rebuild the uniqueness index on old databases."""
+        """Add the platform/format columns and rebuild the uniqueness index on old databases."""
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(downloads)")}
         if "platform" not in columns:
             self._conn.execute(
                 "ALTER TABLE downloads ADD COLUMN platform TEXT NOT NULL DEFAULT 'facebook'"
             )
+        if "format" not in columns:
+            self._conn.execute("ALTER TABLE downloads ADD COLUMN format TEXT NOT NULL DEFAULT 'mp3'")
         self._conn.execute("DROP INDEX IF EXISTS idx_downloads_reel_bitrate")
+        self._conn.execute("DROP INDEX IF EXISTS idx_downloads_platform_reel_bitrate")
         self._conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_downloads_platform_reel_bitrate "
-            "ON downloads(platform, reel_id, bitrate)"
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_downloads_platform_reel_format_bitrate "
+            "ON downloads(platform, reel_id, format, bitrate)"
         )
         self._conn.commit()
 
@@ -105,6 +110,7 @@ class HistoryDB:
         reel_id: str,
         url: str,
         platform: str = "facebook",
+        format: str = "mp3",
         author: str = "",
         caption: str = "",
         filename: str = "",
@@ -120,11 +126,11 @@ class HistoryDB:
         with self._cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO downloads (reel_id, platform, url, author, caption, filename, file_path,
-                                       bitrate, duration, filesize, transcript, status, error,
-                                       created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(platform, reel_id, bitrate) DO UPDATE SET
+                INSERT INTO downloads (reel_id, platform, format, url, author, caption, filename,
+                                       file_path, bitrate, duration, filesize, transcript, status,
+                                       error, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(platform, reel_id, format, bitrate) DO UPDATE SET
                     url=excluded.url,
                     author=excluded.author,
                     caption=excluded.caption,
@@ -140,6 +146,7 @@ class HistoryDB:
                 (
                     str(reel_id),
                     platform or "facebook",
+                    format or "mp3",
                     url,
                     author or "",
                     caption or "",
@@ -169,11 +176,13 @@ class HistoryDB:
 
     # -------------------------------------------------------------------- reads
 
-    def completed_keys(self) -> set[str]:
-        """Keys in the form ``platform:media_id`` for every successful download."""
+    def completed_keys(self, format: str = "mp3") -> set[str]:
+        """Keys in the form ``platform:media_id`` for successful downloads of one format."""
         with self._cursor() as cur:
             cur.execute(
-                "SELECT DISTINCT platform || ':' || reel_id FROM downloads WHERE status = 'done'"
+                "SELECT DISTINCT platform || ':' || reel_id FROM downloads "
+                "WHERE status = 'done' AND format = ?",
+                (format or "mp3",),
             )
             return {row[0] for row in cur.fetchall()}
 
@@ -233,6 +242,7 @@ def export_csv(rows: Iterable[dict[str, Any]]) -> str:
 
     fieldnames = [
         "platform",
+        "format",
         "reel_id",
         "url",
         "author",

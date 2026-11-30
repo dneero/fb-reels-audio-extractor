@@ -107,6 +107,8 @@ def _seed_widget_defaults(settings: cfg.Settings) -> None:
     defaults = {
         "set_output_dir": settings.output_dir,
         "set_bitrate": settings.bitrate,
+        "set_format": settings.format,
+        "set_video_quality": settings.video_quality,
         "set_skip_known": settings.skip_known,
         "set_concurrency": settings.concurrency,
         "set_request_delay": settings.request_delay,
@@ -129,6 +131,8 @@ def _current_settings() -> cfg.Settings:
     return cfg.Settings(
         output_dir=ss["set_output_dir"],
         bitrate=ss["set_bitrate"],
+        format=ss["set_format"],
+        video_quality=int(ss["set_video_quality"]),
         skip_known=bool(ss["set_skip_known"]),
         concurrency=int(ss["set_concurrency"]),
         request_delay=float(ss["set_request_delay"]),
@@ -223,7 +227,27 @@ def render_sidebar(settings: cfg.Settings) -> None:
         cols[0].button("Browse…", on_click=_browse_output_dir)
         if cols[1].button("Open folder"):
             open_in_explorer(st.session_state["set_output_dir"])
-        st.selectbox("MP3 bitrate (kbps)", options=cfg.BITRATES, key="set_bitrate")
+        st.selectbox(
+            "Format",
+            options=cfg.FORMATS,
+            format_func=lambda value: cfg.FORMAT_LABELS[value],
+            key="set_format",
+        )
+        st.selectbox(
+            "MP3 bitrate (kbps)",
+            options=cfg.BITRATES,
+            key="set_bitrate",
+            disabled=st.session_state["set_format"] != "mp3",
+        )
+        st.selectbox(
+            "MP4 quality (bitrate follows resolution)",
+            options=cfg.VIDEO_QUALITIES,
+            format_func=cfg.quality_label,
+            key="set_video_quality",
+            disabled=st.session_state["set_format"] != "mp4",
+            help="Higher resolution means a higher video bitrate. Best available keeps the "
+            "highest-bitrate stream the site offers.",
+        )
         st.checkbox("Skip items already in history", key="set_skip_known")
         st.divider()
         ffmpeg = cfg.find_ffmpeg()
@@ -422,8 +446,15 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
             item_key(str(reel.get("platform") or "facebook"), reel["reel_id"]): reel for reel in reels
         }
         chosen = [lookup[key] for key in selected if key in lookup]
-        counts = engine.add_reels(chosen, bitrate=settings.bitrate, skip_known=settings.skip_known)
-        parts = [f"{counts['added']} item(s) queued at {settings.bitrate} kbps"]
+        counts = engine.add_reels(
+            chosen,
+            bitrate=settings.bitrate,
+            format=settings.format,
+            video_quality=settings.video_quality,
+            skip_known=settings.skip_known,
+        )
+        quality = cfg.quality_summary(settings.format, settings.bitrate, settings.video_quality)
+        parts = [f"{counts['added']} {settings.format.upper()} item(s) queued at {quality}"]
         if counts["duplicate"]:
             parts.append(f"{counts['duplicate']} already queued")
         if counts["known"]:
@@ -444,6 +475,12 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
 # -------------------------------------------------------------------------- downloads
 
 
+def _format_summary(job: dict) -> str:
+    if job.get("format") == "mp4":
+        return "MP4 · " + cfg.quality_label(job.get("video_quality") or 0)
+    return f"MP3 · {job['bitrate']} kbps"
+
+
 def _render_job(engine: DownloadEngine, job: dict) -> None:
     with st.container(border=True):
         info_col, action_col = st.columns([4.4, 1.6])
@@ -451,7 +488,7 @@ def _render_job(engine: DownloadEngine, job: dict) -> None:
             platform_label = platform_for(str(job.get("platform") or "facebook")).label
             title = clean_text(job["caption"])[:120] or f"{platform_label} {job['reel_id']}"
             st.markdown(f"**{title}**")
-            details = [job["status_label"], platform_label, f"{job['bitrate']} kbps"]
+            details = [job["status_label"], platform_label, _format_summary(job)]
             if job["duration"]:
                 details.append(human_duration(job["duration"]))
             if job["status"] in ACTIVE_STATUSES:
@@ -571,10 +608,13 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
         [
             {
                 "Platform": platform_for(str(row.get("platform") or "facebook")).label,
+                "Format": str(row.get("format") or "mp3").upper(),
                 "File": row["filename"] or "—",
                 "Author": row["author"] or "—",
                 "Caption": (row["caption"] or "—")[:100],
-                "kbps": row["bitrate"],
+                "Quality": cfg.quality_summary(
+                    str(row.get("format") or "mp3"), int(row["bitrate"] or 0), int(row["bitrate"] or 0)
+                ),
                 "Length": human_duration(row["duration"]),
                 "Size": human_bytes(row["filesize"]),
                 "Status": row["status"],
@@ -600,7 +640,7 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
         help="Metadata for every row currently listed, including transcripts.",
     )
     export_cols[1].caption(
-        f"{len(rows)} row(s). CSV includes platform, item id, URL, caption, path, bitrate and transcript."
+        f"{len(rows)} row(s). CSV includes platform, format, item id, URL, caption, path, quality and transcript."
     )
 
     with st.expander("Maintenance"):
@@ -734,7 +774,7 @@ def main() -> None:
     st.title("🎵 FB Reels Audio Extractor")
     st.caption(
         "Discover public Facebook Reels or YouTube videos - one URL or a whole page/channel - and save "
-        "the audio as MP3. Everything runs locally with Playwright, yt-dlp and FFmpeg."
+        "them as MP3 audio or MP4 video. Everything runs locally with Playwright, yt-dlp and FFmpeg."
     )
     _show_notice()
     if not cfg.find_ffmpeg():

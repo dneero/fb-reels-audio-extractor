@@ -3,6 +3,32 @@
 All notable changes to FB Reels Audio Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-11-30
+
+Output formats: MP4 video downloads next to the existing MP3 audio.
+
+### Added
+
+- **Format selector** – the sidebar chooses **MP3 (audio)** or **MP4 (video)** before
+  anything is queued. Each format remembers its own quality setting.
+- **MP4 quality presets** – 360p, 480p, 720p, 1080p and *Best available*; the video
+  bitrate follows the resolution the site serves, and *Best available* keeps the
+  highest-bitrate stream.
+- **Video downloading** – yt-dlp downloads the best video stream plus audio and FFmpeg
+  merges them into one MP4, with the same naming, pause/resume, retry, history and
+  optional local Whisper transcription as audio downloads.
+
+### Changed
+
+- History records the output **format**; audio and video count as separate downloads, so
+  the same item can be kept as MP3 and as MP4, and *skip already downloaded* applies per
+  format. The unique index is now `(platform, reel_id, format, bitrate)` and a migration
+  adds the `format` column (existing rows become `mp3`).
+- Preview and history tables show the format and the chosen quality (`320 kbps` or
+  `720p`), and job cards label each download the same way.
+- The MP3 bitrate selector no longer resets when switching formats: both quality controls
+  stay mounted, with the inactive one disabled.
+
 ## [1.1.0] - 2026-11-30
 
 Multi-platform discovery plus single-URL conversion.

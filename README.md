@@ -1,14 +1,15 @@
 # 🎵 FB Reels Audio Extractor
 
-[![Version](https://img.shields.io/badge/version-1.1.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
+[![Version](https://img.shields.io/badge/version-1.2.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
 A local Windows 11 desktop app that turns **public** Facebook Reels and **YouTube**
-videos into MP3 files. It uses a real browser (Playwright) for discovery, yt-dlp for
-downloading, FFmpeg for audio extraction, SQLite for history and Streamlit for the
-dashboard. Optional offline transcription and smart naming use local Whisper
-(`faster-whisper`). No paid APIs, no cloud services, no account required.
+videos into **MP3 audio** or **MP4 video**. It uses a real browser (Playwright) for
+discovery, yt-dlp for downloading, FFmpeg for audio extraction and MP4 merging, SQLite
+for history and Streamlit for the dashboard. Optional offline transcription and smart
+naming use local Whisper (`faster-whisper`). No paid APIs, no cloud services, no account
+required.
 
 ---
 
@@ -26,10 +27,13 @@ dashboard. Optional offline transcription and smart naming use local Whisper
 | Duplicate elimination | Items are keyed by `platform:id`, so the same id on two platforms stays distinct |
 | Preview before downloading | Sortable, selectable table with platform, title, views, author, id and history status |
 | Bulk selection | Checkbox column plus *Select all* / *Clear*, then one **Add to queue** button |
+| Output formats | **MP3 (audio)** or **MP4 (video)**, chosen in the sidebar before queuing |
 | MP3 extraction | yt-dlp + FFmpeg `FFmpegExtractAudio` post-processor |
-| 128 / 192 / 256 / 320 kbps | Bitrate selector in the sidebar |
+| MP3 bitrate | 128 / 192 / 256 / 320 kbps selector |
+| MP4 video | Best video stream + audio merged into one MP4 by FFmpeg |
+| MP4 quality | 360p / 480p / 720p / 1080p / Best available — the bitrate follows the resolution |
 | Real-time progress | Live fragment dashboard: per-Reel progress, speed, ETA, queue metrics, log |
-| SQLite history | `data/history.db`, upserted per platform + item + bitrate |
+| SQLite history | `data/history.db`, upserted per platform + item + format + quality |
 | Pause / resume / retry | Per-job and global pause, resume continues the partial `.part` file, retry per job or all failed |
 | Custom output directory | Text field plus native Windows folder picker |
 | Optional local Whisper | faster-whisper (CPU, int8), used for transcription and naming; `.txt` sidecar optional |
@@ -75,6 +79,9 @@ Close the console window to stop the app.
 
 ## Usage
 
+0. **Output** – in the sidebar pick **Format**: *MP3 (audio)* with a bitrate, or *MP4 (video)*
+   with a quality preset. The choice applies to everything you queue next, and each format
+   keeps its own selection.
 1. **Discover** – choose a **Platform** (Facebook or YouTube) and a mode. With
    *Whole page / channel*, paste a public page or channel URL (`https://www.facebook.com/somepage`,
    `https://www.youtube.com/@NASA`) and press **Scan**; Chromium opens visibly by default, so keep
@@ -91,7 +98,10 @@ Close the console window to stop the app.
 
 ```
 YYYY-MM-DD - Author - Caption or transcript excerpt.mp3
+YYYY-MM-DD - Author - Caption or transcript excerpt.mp4
 ```
+
+The extension follows the selected **Format**; the text part is built the same way for both.
 
 If a caption is empty, the first words of the local transcript are used (when enabled);
 otherwise `Reel <id>` is used. Names are sanitised for Windows and never overwrite an
@@ -131,7 +141,7 @@ app.py                      Streamlit dashboard (discovery, downloads, history, 
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium discovery
 fb_reels/platforms.py       Platform registry: URL detection, ids, single/collection targets
 fb_reels/scraper.py         Playwright discovery for Facebook and YouTube, login-wall detection
-fb_reels/downloader.py      yt-dlp download, FFmpeg MP3 extraction, pause/cancel hooks
+fb_reels/downloader.py      yt-dlp download, MP3 extraction / MP4 merge, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/transcriber.py     Optional local Whisper (faster-whisper)
 fb_reels/naming.py          Intelligent file naming
