@@ -3,6 +3,21 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Instagram support** – the Platform selector now offers Instagram alongside Facebook and
+  YouTube. Single Reel, post and IGTV links (`/reel/`, `/p/`, `/tv/`) go straight to the
+  preview, and a profile URL scans its public `/reels/` tab. Downloads use the same MP3/MP4
+  pipeline and history keys. Instagram gates most profiles for signed-out visitors; the scan
+  stops with a clear message instead of signing in, as for Facebook.
+
+### Changed
+
+- Download errors and the "Contacting …" job stage no longer name Facebook specifically, so
+  the messages are correct for every platform.
+
 ## [1.3.0] - 2026-11-30
 
 New name, and video downloads are several times faster.

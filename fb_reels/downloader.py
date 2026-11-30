@@ -75,18 +75,20 @@ def _friendly_error(message: str) -> str:
     lowered = text.lower()
     if "login" in lowered or "logged in" in lowered or "cookies" in lowered:
         return (
-            "Facebook requires a login for this Reel, so it cannot be downloaded as public content. "
+            "This site requires a login for this item, so it cannot be downloaded as public content. "
             "This app does not bypass access restrictions."
         )
     if "private" in lowered or "not available" in lowered or "unavailable" in lowered:
-        return "This Reel is no longer public or has been removed."
+        return "This item is no longer public or has been removed."
+    if "no video" in lowered:
+        return "This post has no video, so there is no audio or video to download."
     if "unsupported url" in lowered or "unable to extract" in lowered:
         return (
-            "yt-dlp could not read this Reel. Update yt-dlp (Settings tab) and try again; "
-            "Facebook changes its page structure frequently."
+            "yt-dlp could not read this link. Update yt-dlp (Settings tab) and try again; "
+            "the site may have changed its page structure."
         )
     if "http error 429" in lowered or "too many requests" in lowered:
-        return "Facebook rate-limited the request. Increase the delay in Settings and retry later."
+        return "The site rate-limited the request. Increase the delay in Settings and retry later."
     if "timed out" in lowered or "timeout" in lowered:
         return "The connection timed out. Check your internet connection and retry."
     return text.removeprefix("ERROR: ").strip() or "Download failed for an unknown reason."

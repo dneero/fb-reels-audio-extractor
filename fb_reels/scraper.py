@@ -1,6 +1,7 @@
 """Reel and video discovery through a real browser (Playwright).
 
-Supports Facebook Reels and YouTube channels. Only public pages are visited and
+Supports Facebook Reels, YouTube channels and Instagram profiles. Only public
+pages are visited and
 only ordinary scrolling is used: the scraper never logs in, imports cookies or
 tries to defeat rate limits, CAPTCHAs or other anti-bot protections.
 """
@@ -123,6 +124,43 @@ _COLLECT_YT_JS = r"""
     profileName: name,
     gate: /sign in to confirm you.?re not a bot|this channel does not exist|this page isn.?t available/i.test(body),
     empty: /this channel has no videos|no videos yet/i.test(body)
+  };
+}
+"""
+
+_COLLECT_IG_JS = r"""
+() => {
+  const tiles = [];
+  const seen = new Set();
+  document.querySelectorAll('a[href]').forEach((a) => {
+    const href = a.href || "";
+    if (!/instagram\.com/i.test(href)) return;
+    const m = href.match(/\/(?:reels?|p|tv)\/([A-Za-z0-9_-]{5,})/);
+    if (!m) return;
+    const id = m[1];
+    if (seen.has(id)) return;
+    seen.add(id);
+    const img = a.querySelector('img');
+    tiles.push({
+      href,
+      id,
+      label: (a.getAttribute('aria-label') || '').trim().slice(0, 200),
+      text: (a.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 200),
+      alt: ((img && img.getAttribute('alt')) || '').trim().replace(/\s+/g, ' ').slice(0, 200)
+    });
+  });
+  const body = (document.body && document.body.innerText) || '';
+  const og = document.querySelector('meta[property="og:title"]');
+  const rawName = ((og && og.content) || document.title || '').trim();
+  const name = rawName
+    .replace(/\s*\(@[^)]*\).*$/i, '')
+    .replace(/\s*[•|]\s*Instagram.*$/i, '')
+    .trim();
+  const h1 = document.querySelector('h1');
+  return {
+    tiles,
+    profileName: name || ((h1 && h1.innerText.trim()) || ''),
+    gate: /log in to continue|you must log in|log in to see photos and videos|sign up to see|sorry, this page isn.?t available/i.test(body)
   };
 }
 """
@@ -256,6 +294,7 @@ async def _dismiss_dialogs(page) -> None:
         "Decline optional cookies",
         "I agree",
         "Got it",
+        "Not now",
         "Close",
     ):
         try:
@@ -415,6 +454,17 @@ async def _discover_async(
                                 "No public Reels were found on this page. The page may have no Reels, or "
                                 "Facebook served a limited page. Try again later with the browser visible."
                             )
+                        if platform.key == "instagram":
+                            if "/accounts/login" in page.url or gate_seen:
+                                raise ScrapeError(
+                                    "Instagram shows its login gate for this profile, so its Reels are "
+                                    "not available to a signed-out visitor. This app does not sign in "
+                                    "or bypass that gate. Another public profile may work."
+                                )
+                            raise ScrapeError(
+                                "No public Reels were found on this profile. It may have no Reels, or "
+                                "Instagram served a limited page. Try again later with the browser visible."
+                            )
                         # YouTube: a channel may simply have no Shorts.
                         continue
 
@@ -463,6 +513,11 @@ async def _discover_async(
                             "No public videos were found on this channel. It may have no Videos or Shorts, "
                             "or YouTube served a limited page."
                         )
+                    if platform.key == "instagram":
+                        raise ScrapeError(
+                            "No public Reels were found on this profile. It may have no Reels, or "
+                            "Instagram served a limited page."
+                        )
             finally:
                 try:
                     await browser.close()
@@ -482,7 +537,7 @@ async def _discover_async(
     except Exception as exc:  # noqa: BLE001
         raise ScrapeError(f"Scanning failed: {exc}") from exc
 
-    if headless and len(found) < 15:
+    if headless and platform.key == "facebook" and len(found) < 15:
         outcome.notes.append(
             "Headless browser: Facebook serves only a partial grid. Run the scan with the browser "
             "window visible (Settings → uncheck headless) for complete results."
@@ -492,6 +547,10 @@ async def _discover_async(
             outcome.notes.append(
                 "Facebook also showed its 'See more on Facebook' login prompt; additional Reels may "
                 "sit behind the login gate."
+            )
+        elif platform.key == "instagram":
+            outcome.notes.append(
+                "Instagram also showed a login prompt; additional Reels may sit behind the login gate."
             )
         else:
             outcome.notes.append("YouTube showed a sign-in or availability notice during the scan.")
@@ -505,7 +564,11 @@ async def _discover_async(
     return outcome
 
 
-_COLLECT_JS = {"facebook": _COLLECT_FB_JS, "youtube": _COLLECT_YT_JS}
+_COLLECT_JS = {
+    "facebook": _COLLECT_FB_JS,
+    "youtube": _COLLECT_YT_JS,
+    "instagram": _COLLECT_IG_JS,
+}
 
 
 async def _safe_evaluate(page, script: str, error_type) -> dict:
@@ -525,7 +588,7 @@ def discover(
     scroll_delay: float = 2.0,
     on_event: EventCB | None = None,
 ) -> ScrapeOutcome:
-    """Discover media items on a public profile, page or channel."""
+    """Discover media items on a public profile, page or channel (Facebook, YouTube, Instagram)."""
     events = on_event or (lambda stage, message, count: None)
     return _run_coroutine(
         _discover_async(

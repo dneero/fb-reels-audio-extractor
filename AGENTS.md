@@ -5,8 +5,8 @@ Guidance for contributors and coding agents working on Universal Web Media Extra
 ## What this is
 
 A local Windows 11 app: a Streamlit dashboard, Playwright discovery, yt-dlp + FFmpeg MP3
-extraction and MP4 merging, and SQLite history. Discovery supports Facebook Reels and
-YouTube (channels and single videos). Everything runs on the user's machine. There is no
+extraction and MP4 merging, and SQLite history. Discovery supports Facebook Reels,
+YouTube (channels and single videos) and Instagram (profiles and single Reels/posts). Everything runs on the user's machine. There is no
 cloud service, no paid AI API and no server beyond Streamlit bound to `127.0.0.1`.
 
 The app was renamed from "FB Reels Audio Extractor" in 1.3.0. The display name lives in
@@ -19,7 +19,7 @@ old slug, so imports and history paths must not be renamed casually.
 app.py                      Streamlit UI: sidebar + 4 tabs (Discover, Downloads, History, Settings)
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium/Whisper discovery
 fb_reels/platforms.py       Platform registry: detection, id parsing, single/collection targets
-fb_reels/scraper.py         Playwright discovery for Facebook and YouTube, login-gate detection
+fb_reels/scraper.py         Playwright discovery for Facebook, YouTube and Instagram, login-gate detection
 fb_reels/downloader.py      yt-dlp download, MP3 extraction / MP4 merge, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/db.py              SQLite history and CSV export
@@ -66,10 +66,13 @@ Streamlit exception.
 - **Scraper changes** – call `discover("facebook", url, headless=False, ...)` against a real public
   page and `discover("youtube", channel_url, headless=True, ...)` against a real channel. Expect
   roughly 50 Reels for an anonymous Facebook visitor and only about 10 tiles in headless mode, so
-  test Facebook with a visible browser. Login gates on some pages are normal, not bugs.
+  test Facebook with a visible browser. Instagram is usually gated for signed-out visitors, so a
+  `ScrapeError` about its login gate is the normal outcome; the collector's URL patterns can be
+  checked against the public HTML. Login gates on some pages are normal, not bugs.
 - **Platform changes** – exercise `fb_reels.platforms` directly: detection, `single_item` for
-  every supported URL shape, `collection_targets` for channels/profiles, and rejection of a
-  collection URL in single mode (it raises `ValueError`).
+  every supported URL shape (including `/reel/`, `/p/` and `/tv/` Instagram links),
+  `collection_targets` for channels/profiles, and rejection of a collection URL in single mode
+  (it raises `ValueError`).
 - **Download changes** – exercise `download_audio` against a file served locally
   (`python -m http.server`) instead of a third-party site, and check the MP3 duration and bitrate
   with `ffprobe`. For MP4, pass `format="mp4"`/`video_quality=360` and confirm one merged file with
@@ -79,8 +82,8 @@ Streamlit exception.
 ## No-login / no-bypass rule
 
 Never add: signing in, cookie import or export, user-agent or fingerprint spoofing, CAPTCHA
-solving, proxy rotation, or anything else meant to get around Facebook's or YouTube's access
-controls. If a site shows a login gate, discovery must stop and raise `ScrapeError` with a clear
+solving, proxy rotation, or anything else meant to get around Facebook's, YouTube's or
+Instagram's access controls. If a site shows a login gate, discovery must stop and raise `ScrapeError` with a clear
 message that the UI displays. Scope is limited to public content a signed-out visitor can see.
 
 ## Conventions

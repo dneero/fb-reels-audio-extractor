@@ -1,7 +1,8 @@
 """Supported platforms, URL parsing and media item construction.
 
-Facebook Reels and YouTube videos are both handled here so the scraper, the
-queue and the UI stay platform-agnostic. A "media item" is a dict with the keys
+Facebook Reels, YouTube videos and Instagram posts are all handled here so the
+scraper, the queue and the UI stay platform-agnostic. A "media item" is a dict
+with the keys
 ``platform``, ``reel_id`` (the platform media id), ``url``, ``author``,
 ``caption``, ``views`` and ``order``.
 """
@@ -50,7 +51,22 @@ YOUTUBE = Platform(
     collection_noun="channel",
 )
 
-PLATFORMS: dict[str, Platform] = {FACEBOOK.key: FACEBOOK, YOUTUBE.key: YOUTUBE}
+INSTAGRAM = Platform(
+    key="instagram",
+    label="Instagram",
+    hosts=("instagram.com", "instagr.am"),
+    single_placeholder="https://www.instagram.com/reel/ABC123xyz/",
+    collection_placeholder="https://www.instagram.com/username",
+    single_help="Paste a public Reel, video or post URL. It is added straight to the preview.",
+    collection_help="Paste a public profile URL. Its Reels tab is scanned.",
+    collection_noun="profile",
+)
+
+PLATFORMS: dict[str, Platform] = {
+    FACEBOOK.key: FACEBOOK,
+    YOUTUBE.key: YOUTUBE,
+    INSTAGRAM.key: INSTAGRAM,
+}
 PLATFORM_KEYS = tuple(PLATFORMS)
 PLATFORM_LABELS = tuple(platform.label for platform in PLATFORMS.values())
 
@@ -64,6 +80,25 @@ _FB_BLOCKED_PATHS = {"login", "checkpoint", "privacy", "policies", "help", "sett
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 _YT_CHANNEL_PREFIXES = ("@", "c", "user", "channel")
 _YT_NON_CHANNEL = {"watch", "shorts", "playlist", "results", "feed", "hashtag", "live", "embed", "v"}
+_IG_ID_PATTERN = re.compile(r"/(?:reels?|p|tv)/([A-Za-z0-9_-]{5,30})")
+_IG_SINGLE_PATHS = {"reel", "reels", "p", "tv"}
+_IG_BLOCKED_PATHS = {
+    "accounts",
+    "about",
+    "api",
+    "challenge",
+    "developer",
+    "direct",
+    "emails",
+    "explore",
+    "graphql",
+    "legal",
+    "oauth",
+    "privacy",
+    "session",
+    "stories",
+    "web",
+}
 
 
 def platform_for(platform_key: str) -> Platform:
@@ -129,6 +164,10 @@ def media_id(platform_key: str, url: str) -> str | None:
                 return match.group(1)
         return None
 
+    if platform_key == "instagram":
+        match = _IG_ID_PATTERN.search(urlparse(url).path)
+        return match.group(1) if match else None
+
     parsed = urlparse(url)
     host = parsed.netloc.lower().split(":")[0]
     path = parsed.path
@@ -150,6 +189,8 @@ def canonical_url(platform_key: str, item_id: str) -> str:
     platform_for(platform_key)
     if platform_key == "facebook":
         return f"https://www.facebook.com/reel/{item_id}"
+    if platform_key == "instagram":
+        return f"https://www.instagram.com/p/{item_id}/"
     return f"https://www.youtube.com/watch?v={item_id}"
 
 
@@ -202,11 +243,33 @@ def _youtube_channel_base(url: str) -> str:
     )
 
 
+def _instagram_profile_base(url: str) -> str:
+    segments = [part for part in urlparse(url).path.split("/") if part]
+    if not segments:
+        raise ValueError("Use a profile URL, for example https://www.instagram.com/username")
+    first = segments[0]
+    lowered = first.lower()
+    if lowered in _IG_SINGLE_PATHS:
+        raise ValueError(
+            "That is a single post link. Choose 'Single URL' mode and paste it there, or paste the "
+            "profile URL for a full scan."
+        )
+    if lowered in _IG_BLOCKED_PATHS:
+        raise ValueError("That Instagram URL is not a public profile.")
+    if not re.fullmatch(r"[A-Za-z0-9_.]{1,30}", first):
+        raise ValueError(
+            "Use the profile's plain URL, for example https://www.instagram.com/username"
+        )
+    return f"https://www.instagram.com/{first}"
+
+
 def collection_targets(platform_key: str, url: str) -> list[str]:
     """Pages that must be opened to enumerate a profile's or channel's media."""
     platform = ensure_platform(platform_key, url)
     if platform.key == "facebook":
         return [f"{_facebook_profile_base(url).rstrip('/')}/reels/"]
+    if platform.key == "instagram":
+        return [f"{_instagram_profile_base(url).rstrip('/')}/reels/"]
     base = _youtube_channel_base(url)
     return [f"{base}/videos", f"{base}/shorts"]
 
@@ -223,6 +286,11 @@ def single_item(platform_key: str, url: str) -> dict:
             raise ValueError(
                 "That is not a single Facebook Reel or video URL. Use a link like "
                 "https://www.facebook.com/reel/<id> or https://www.facebook.com/watch/?v=<id>."
+            )
+        if platform.key == "instagram":
+            raise ValueError(
+                "That is not a single Instagram post URL. Use a link like "
+                "https://www.instagram.com/reel/<code>/ or https://www.instagram.com/p/<code>/."
             )
         raise ValueError(
             "That is not a single YouTube video URL. Use a link like "

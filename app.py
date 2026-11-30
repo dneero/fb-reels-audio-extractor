@@ -467,8 +467,8 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
     for note in ss.get("scan_notes") or []:
         st.caption(f"ℹ️ {note}")
     st.caption(
-        "Only download content you have the right to use. Respect Facebook's and YouTube's terms and "
-        "applicable copyright law."
+        "Only download content you have the right to use. Respect Facebook's, YouTube's and "
+        "Instagram's terms and applicable copyright law."
     )
 
 
@@ -774,8 +774,9 @@ def main() -> None:
 
     st.title(f"🎵 {cfg.APP_NAME}")
     st.caption(
-        "Discover public Facebook Reels or YouTube videos - one URL or a whole page/channel - and save "
-        "them as MP3 audio or MP4 video. Everything runs locally with Playwright, yt-dlp and FFmpeg."
+        "Discover public Facebook Reels, YouTube videos or Instagram Reels - one URL or a whole "
+        "page/channel/profile - and save them as MP3 audio or MP4 video. Everything runs locally "
+        "with Playwright, yt-dlp and FFmpeg."
     )
     _show_notice()
     if not cfg.find_ffmpeg():

@@ -20,7 +20,7 @@ from .downloader import (
     PausedError,
     download_audio,
 )
-from .platforms import canonical_url, item_key
+from .platforms import canonical_url, item_key, platform_for
 from .utils import RateLimiter, write_log
 
 ACTIVE_STATUSES = {"preparing", "downloading", "transcribing", "finalizing"}
@@ -408,7 +408,7 @@ class DownloadEngine:
         self.log(f"Starting {job.platform} item {job.reel_id} ({job.format.upper()} {quality_text}).", "info")
         with self._lock:
             job.status = "downloading"
-            job.stage = "Contacting Facebook"
+            job.stage = f"Contacting {platform_for(job.platform).label}"
             job.downloaded_bytes = 0
             job.total_bytes = 0
             job.progress = 0.0

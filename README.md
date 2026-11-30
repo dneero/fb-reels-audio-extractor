@@ -4,8 +4,8 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
-A local Windows 11 desktop app that turns **public** Facebook Reels and **YouTube**
-videos into **MP3 audio** or **MP4 video**. It uses a real browser (Playwright) for
+A local Windows 11 desktop app that turns **public** Facebook Reels, **YouTube** videos and
+**Instagram** Reels into **MP3 audio** or **MP4 video**. It uses a real browser (Playwright) for
 discovery, yt-dlp for downloading, FFmpeg for audio extraction and MP4 merging, SQLite
 for history and Streamlit for the dashboard. Optional offline transcription and smart
 naming use local Whisper (`faster-whisper`). No paid APIs, no cloud services, no account
@@ -17,11 +17,12 @@ required.
 
 | Requirement | How it works |
 | --- | --- |
-| Two platforms | Platform selector: **Facebook** (Reels) and **YouTube** (Videos + Shorts) |
+| Three platforms | Platform selector: **Facebook** (Reels), **YouTube** (Videos + Shorts) and **Instagram** (Reels) |
 | Single link or whole collection | Mode switch: *Single URL* converts one Reel/video, *Whole page / channel* scans all public items |
 | Facebook page URL | Accepts `facebook.com/<name>` and builds the public `/reels/` tab URL |
 | YouTube channel URL | Accepts `@handle`, `/channel/UC…`, `/c/…` and `/user/…`, then reads the Videos and Shorts tabs |
-| Single Reel / video link | Accepts `/reel/<id>`, `/watch?v=`, `/videos/…`, `youtu.be/<id>` and `/shorts/<id>` |
+| Instagram profile URL | Accepts `instagram.com/<username>` and scans the profile's public `/reels/` tab |
+| Single Reel / video link | Accepts `/reel/<id>`, `/watch?v=`, `/videos/…`, `youtu.be/<id>`, `/shorts/<id>`, `instagram.com/reel/<code>` and `instagram.com/p/<code>` |
 | Discover through permitted interactions | Chromium opens the public page, accepts the cookie banner, scrolls like a visitor |
 | Automatic scrolling | Configurable scroll steps and delay, stops after 4 rounds with no new links |
 | Duplicate elimination | Items are keyed by `platform:id`, so the same id on two platforms stays distinct |
@@ -83,11 +84,12 @@ Close the console window to stop the app.
 0. **Output** – in the sidebar pick **Format**: *MP3 (audio)* with a bitrate, or *MP4 (video)*
    with a quality preset. The choice applies to everything you queue next, and each format
    keeps its own selection.
-1. **Discover** – choose a **Platform** (Facebook or YouTube) and a mode. With
-   *Whole page / channel*, paste a public page or channel URL (`https://www.facebook.com/somepage`,
-   `https://www.youtube.com/@NASA`) and press **Scan**; Chromium opens visibly by default, so keep
-   the window untouched while it scrolls. With *Single URL*, paste one Reel or video link and press
-   **Add URL** — no browser is opened.
+1. **Discover** – choose a **Platform** (Facebook, YouTube or Instagram) and a mode. With
+   *Whole page / channel*, paste a public page, channel or profile URL
+   (`https://www.facebook.com/somepage`, `https://www.youtube.com/@NASA`,
+   `https://www.instagram.com/username`) and press **Scan**; Chromium opens visibly by default, so
+   keep the window untouched while it scrolls. With *Single URL*, paste one Reel or video link and
+   press **Add URL** — no browser is opened.
 2. **Select** – tick the items you want (or *Select all*) and press **Add to queue**.
 3. **Downloads** – watch live progress, pause/resume per Reel or everything, retry failures.
    Files appear in the output folder (default `Music\Universal Web Media Extractor`).
@@ -120,10 +122,12 @@ Transcription and the FFmpeg conversion step are short and finish before a pause
 
 * Only **public** content is accessed. The app never logs in, never imports cookies and never
   attempts to defeat rate limits, CAPTCHAs or other anti-bot protections.
-* If Facebook shows a login wall, the scan stops and reports it. Reels that need a login
-  cannot be downloaded through this app. Public YouTube channels need no sign-in.
+* If Facebook or Instagram shows a login wall, the scan stops and reports it. Items that need
+  a login cannot be downloaded through this app. Public YouTube channels need no sign-in;
+  Instagram gates most profiles and some Reels for signed-out visitors, so expect that often.
 * Rate limiting defaults to 3 seconds between downloads with additional internal delays.
-* You are responsible for respecting Facebook's and YouTube's terms of service and copyright.
+* You are responsible for respecting Facebook's, YouTube's and Instagram's terms of service and
+  copyright.
   Only download content you have the right to use.
 * Both sites change their markup frequently. If discovery stops working, update yt-dlp
   (`.venv\Scripts\pip install -U yt-dlp`) and keep the browser window visible during scans.
@@ -141,7 +145,7 @@ Transcription and the FFmpeg conversion step are short and finish before a pause
 app.py                      Streamlit dashboard (discovery, downloads, history, settings)
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium discovery
 fb_reels/platforms.py       Platform registry: URL detection, ids, single/collection targets
-fb_reels/scraper.py         Playwright discovery for Facebook and YouTube, login-wall detection
+fb_reels/scraper.py         Playwright discovery for Facebook, YouTube and Instagram, login-wall detection
 fb_reels/downloader.py      yt-dlp download, MP3 extraction / MP4 merge, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/transcriber.py     Optional local Whisper (faster-whisper)
@@ -160,7 +164,8 @@ data/                       config.json, history.db, logs, temp work dirs, Whisp
 | `FFmpeg was not found` | Settings → **Install / repair FFmpeg**, or `winget install Gyan.FFmpeg`, then restart |
 | `Chromium is not installed for Playwright` | Settings → **Install Playwright Chromium** |
 | `Facebook is asking for a login` | The page is not public; this app does not sign in |
-| `No public Reels were found` | Page has no Reels or Facebook served a limited page — retry with the browser visible |
+| `No public Reels were found` | Page/profile has no Reels or the site served a limited page — retry with the browser visible |
+| `Instagram shows its login gate` | The profile is not viewable signed out; this app does not sign in. Try another public profile |
 | `That does not look like a YouTube URL` | Use a channel URL (`youtube.com/@handle`) for a whole channel, or a video link for *Single URL* |
 | YouTube shows no titles | Scroll state differs by run; rescan, and update yt-dlp. Titles are read from the public grid |
 | Downloads fail with "Unable to extract" | Update yt-dlp: `.venv\Scripts\pip install -U yt-dlp` |
