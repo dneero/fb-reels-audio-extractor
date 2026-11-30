@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-title FB Reels Audio Extractor
+title Universal Web Media Extractor
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
@@ -14,7 +14,7 @@ if not exist ".venv\Scripts\python.exe" (
     exit /b 1
 )
 
-echo Starting FB Reels Audio Extractor on http://127.0.0.1:8501
+echo Starting Universal Web Media Extractor on http://127.0.0.1:8501
 echo Keep this window open while you use the app. Close it to stop the app.
 echo.
 

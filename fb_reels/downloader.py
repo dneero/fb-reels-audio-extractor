@@ -301,9 +301,11 @@ def _download(
         "postprocessors": postprocessors,
         "progress_hooks": [hook],
         "logger": _YdlLogger(on_log),
-        "sleep_interval_requests": sleep_interval,
-        "sleep_interval": sleep_interval,
-        "max_sleep_interval": max(sleep_interval, sleep_interval * 2),
+        # Inter-item rate limiting lives in the engine's RateLimiter. Sleeping between every
+        # fragment request here throttled long videos to a crawl, so fragments run in parallel
+        # instead; a single short pause before each item keeps the polite behaviour.
+        "sleep_interval": min(sleep_interval, 1.0),
+        "concurrent_fragment_downloads": 8,
     }
 
     on_progress(phase="download", stage="Contacting the site", progress=0.02, speed=0, eta=None)

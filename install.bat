@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions
-title FB Reels Audio Extractor - Setup
+title Universal Web Media Extractor - Setup
 cd /d "%~dp0"
 
 echo ============================================================
-echo    FB Reels Audio Extractor - automated setup
+echo    Universal Web Media Extractor - automated setup
 echo ============================================================
 echo.
 
@@ -79,7 +79,7 @@ echo    Start the app any time with run.bat
 echo ============================================================
 echo.
 set "LAUNCH="
-set /p "LAUNCH=      Launch FB Reels Audio Extractor now? [Y/n]: "
+set /p "LAUNCH=      Launch Universal Web Media Extractor now? [Y/n]: "
 if /i "%LAUNCH%"=="n" goto :end
 start "" "run.bat"
 :end

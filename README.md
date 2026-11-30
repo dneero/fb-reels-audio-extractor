@@ -1,6 +1,6 @@
-# 🎵 FB Reels Audio Extractor
+# 🎵 Universal Web Media Extractor
 
-[![Version](https://img.shields.io/badge/version-1.2.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
+[![Version](https://img.shields.io/badge/version-1.3.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
@@ -38,7 +38,8 @@ required.
 | Custom output directory | Text field plus native Windows folder picker |
 | Optional local Whisper | faster-whisper (CPU, int8), used for transcription and naming; `.txt` sidecar optional |
 | CSV metadata export | History tab export including transcript column (UTF-8 BOM for Excel) |
-| Rate limiting + error handling | Minimum delay between downloads, yt-dlp sleep intervals, friendly error messages, retries |
+| Fast transfers | DASH fragments download 8 at a time, so long videos finish in seconds rather than minutes |
+| Rate limiting + error handling | Minimum delay between items, friendly error messages, retries |
 | No bypassing of access restrictions | No login, no cookie injection, no CAPTCHA/anti-bot handling — a login wall stops the scan with a clear message |
 | Local only | Everything runs on the machine; the dashboard binds to `127.0.0.1` |
 
@@ -89,7 +90,7 @@ Close the console window to stop the app.
    **Add URL** — no browser is opened.
 2. **Select** – tick the items you want (or *Select all*) and press **Add to queue**.
 3. **Downloads** – watch live progress, pause/resume per Reel or everything, retry failures.
-   MP3 files appear in the output folder (default `Music\FB Reels Audio Extractor`).
+   Files appear in the output folder (default `Music\Universal Web Media Extractor`).
 4. **History** – browse recorded downloads and export the metadata as CSV.
 5. **Settings** – bitrate, parallelism, delays (rate limiting), scroll behaviour, Whisper
    options, diagnostics and one-click repair buttons for FFmpeg / Chromium / Whisper.

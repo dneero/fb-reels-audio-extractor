@@ -1,7 +1,26 @@
 # Changelog
 
-All notable changes to FB Reels Audio Extractor are documented in this file.
+All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
+
+## [1.3.0] - 2026-11-30
+
+New name, and video downloads are several times faster.
+
+### Changed
+
+- **Renamed to Universal Web Media Extractor** – dashboard title, browser tab, installer,
+  launcher window and CSV export name all use the new name. The Python package stays
+  `fb_reels` and existing settings and history are untouched; only new installs get the
+  default output folder `Music\Universal Web Media Extractor`.
+- **Faster video downloads** – yt-dlp no longer sleeps up to 3 seconds before every
+  fragment request (that throttle was the main slowdown on long videos); fragments now
+  download 8 at a time. The engine's per-item delay still spaces out downloads.
+
+### Performance
+
+- Measured on a 1:28 1080p YouTube video saved at 720p: **38.6 s → 8.1 s** (6.9 s on a
+  repeat run) for the same 9.1 MB file.
 
 ## [1.2.0] - 2026-11-30
 

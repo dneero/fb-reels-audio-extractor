@@ -1,13 +1,17 @@
 # AGENTS.md
 
-Guidance for contributors and coding agents working on FB Reels Audio Extractor.
+Guidance for contributors and coding agents working on Universal Web Media Extractor.
 
 ## What this is
 
 A local Windows 11 app: a Streamlit dashboard, Playwright discovery, yt-dlp + FFmpeg MP3
-extraction and SQLite history. Discovery supports Facebook Reels and YouTube (channels
-and single videos). Everything runs on the user's machine. There is no cloud service, no
-paid AI API and no server beyond Streamlit bound to `127.0.0.1`.
+extraction and MP4 merging, and SQLite history. Discovery supports Facebook Reels and
+YouTube (channels and single videos). Everything runs on the user's machine. There is no
+cloud service, no paid AI API and no server beyond Streamlit bound to `127.0.0.1`.
+
+The app was renamed from "FB Reels Audio Extractor" in 1.3.0. The display name lives in
+`config.APP_NAME`; the Python package stays `fb_reels` and the GitHub repository keeps its
+old slug, so imports and history paths must not be renamed casually.
 
 ## Project structure
 

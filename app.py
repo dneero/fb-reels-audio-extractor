@@ -1,4 +1,4 @@
-"""FB Reels Audio Extractor - local Streamlit dashboard."""
+"""Universal Web Media Extractor - local Streamlit dashboard."""
 
 from __future__ import annotations
 
@@ -220,7 +220,7 @@ def _run_command(args: list[str], timeout: int = 1200) -> tuple[bool, str]:
 def render_sidebar(settings: cfg.Settings) -> None:
     with st.sidebar:
         st.markdown(f"## 🎵 {cfg.APP_NAME}")
-        st.caption("Public Reels and videos → MP3, entirely on this PC.")
+        st.caption("Public videos → MP3 audio or MP4 video, entirely on this PC.")
         st.divider()
         st.text_input("Output folder", key="set_output_dir")
         cols = st.columns(2)
@@ -635,7 +635,7 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
     export_cols[0].download_button(
         "⬇ Export CSV",
         data=export_csv(rows).encode("utf-8-sig"),
-        file_name=f"fb-reels-audio-{datetime.now():%Y%m%d-%H%M}.csv",
+        file_name=f"web-media-{datetime.now():%Y%m%d-%H%M}.csv",
         mime="text/csv",
         help="Metadata for every row currently listed, including transcripts.",
     )
@@ -674,7 +674,8 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
             max_value=120.0,
             step=0.5,
             key="set_request_delay",
-            help="Minimum gap between Reels, also passed to yt-dlp as a request interval.",
+            help="Minimum gap between downloads. Fragments download in parallel; this pause "
+            "keeps consecutive items polite.",
         )
         st.number_input(
             "Seconds between scrolls while scanning",
@@ -771,7 +772,7 @@ def main() -> None:
 
     render_sidebar(settings)
 
-    st.title("🎵 FB Reels Audio Extractor")
+    st.title(f"🎵 {cfg.APP_NAME}")
     st.caption(
         "Discover public Facebook Reels or YouTube videos - one URL or a whole page/channel - and save "
         "them as MP3 audio or MP4 video. Everything runs locally with Playwright, yt-dlp and FFmpeg."
