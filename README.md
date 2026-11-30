@@ -116,6 +116,11 @@ Pausing interrupts the transfer between progress callbacks. The partial `.part` 
 in `data\work\<reel id>\`, so **Resume** continues from the same byte instead of restarting.
 Transcription and the FFmpeg conversion step are short and finish before a pause takes effect.
 
+MP4 downloads are split into many fragments whose signed links expire after a while. If a
+resume fails because of that (`HTTP 403: Forbidden`), the item drops its stale fragments and
+restarts once from the beginning with fresh links, instead of failing. MP3 resumes keep
+their progress.
+
 ---
 
 ## Compliance and limits

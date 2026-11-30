@@ -94,6 +94,39 @@ def _friendly_error(message: str) -> str:
     return text.removeprefix("ERROR: ").strip() or "Download failed for an unknown reason."
 
 
+_EXPIRY_HINTS = (
+    "http error 403",
+    "403: forbidden",
+    "forbidden",
+    "expired",
+    "url signature",
+    "signature",
+)
+
+
+def _partial_paths(workdir: Path, suffix: str) -> list[Path]:
+    """yt-dlp's leftover state for a paused or failed transfer in this work folder.
+
+    Separate video/audio streams keep format ids in the name (``source.f137.mp4.part``),
+    which is why the whole ``source*`` family is inspected rather than one exact name.
+    """
+    finished = f"source{suffix}"
+    found: set[Path] = set()
+    for path in workdir.glob("source*"):
+        name = path.name
+        if name == finished:
+            continue
+        if ".part" in name or ".temp" in name or name.endswith(".ytdl"):
+            found.add(path)
+    return sorted(found)
+
+
+def _resume_expired(message: str) -> bool:
+    """True when a failure looks like a stale signed URL rather than a real error."""
+    text = (message or "").lower()
+    return any(hint in text for hint in _EXPIRY_HINTS)
+
+
 def _duration(info: dict) -> float:
     try:
         return float(info.get("duration") or 0.0)
@@ -136,8 +169,36 @@ def download_audio(
         on_log(f"Reusing already downloaded file for reel {req.reel_id}.", "info")
         on_progress(phase="finalize", stage="Finishing up", progress=0.9)
     else:
-        meta = _download(req, on_progress=on_progress, should_pause=should_pause,
-                         should_cancel=should_cancel, on_log=on_log)
+        try:
+            meta = _download(req, on_progress=on_progress, should_pause=should_pause,
+                             should_cancel=should_cancel, on_log=on_log)
+        except DownloadFailure as exc:
+            # A paused video keeps its .part/.ytdl state, and the site's signed fragment URLs
+            # expire while it sits there. Re-extracting resolves fresh links, but yt-dlp would
+            # still resume against the old fragment state, which fails with HTTP 403. Drop that
+            # state and restart the item once from the beginning instead of surfacing the error.
+            stale = _partial_paths(req.workdir, suffix) if req.is_video else []
+            if not stale or not _resume_expired(str(exc)):
+                raise
+            on_log(
+                "The paused video's download links had expired (HTTP 403). Restarting this "
+                "item from the beginning with fresh links.",
+                "warning",
+            )
+            for path in stale:
+                try:
+                    path.unlink()
+                except OSError as unlink_exc:
+                    on_log(f"Could not remove {path.name}: {unlink_exc}", "warning")
+            on_progress(
+                phase="download",
+                stage="Restarting video with fresh links",
+                progress=0.02,
+                speed=0,
+                eta=None,
+            )
+            meta = _download(req, on_progress=on_progress, should_pause=should_pause,
+                             should_cancel=should_cancel, on_log=on_log)
         meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
     if not media_path.exists():

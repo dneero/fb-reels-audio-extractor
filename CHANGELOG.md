@@ -18,6 +18,14 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Download errors and the "Contacting …" job stage no longer name Facebook specifically, so
   the messages are correct for every platform.
 
+### Fixed
+
+- **Resuming a paused MP4** – a paused video kept its partial fragment files, but the site's
+  signed fragment links expire while the job sits paused, so resume failed with
+  `HTTP 403: Forbidden`. A resume that hits that error now drops the stale partial state and
+  restarts the item once with freshly resolved links. MP3 resumes still continue from the
+  same byte, and real errors are not retried.
+
 ## [1.3.0] - 2026-11-30
 
 New name, and video downloads are several times faster.
