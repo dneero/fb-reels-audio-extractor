@@ -1,6 +1,8 @@
 # 🎵 FB Reels Audio Extractor
 
-**Version 1.0.0**
+[![Version](https://img.shields.io/badge/version-1.0.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases/tag/v1.0.0)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
 A local Windows 11 desktop app that turns **public** Facebook Reels into MP3 files.
 It uses a real browser (Playwright) for discovery, yt-dlp for downloading, FFmpeg for
