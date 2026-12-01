@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import urllib.request
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -160,6 +161,58 @@ def ffmpeg_version() -> str | None:
         return first.strip() or None
     except Exception:
         return None
+
+
+PYPI_YTDLP = "https://pypi.org/pypi/yt-dlp/json"
+
+
+def ytdlp_version() -> str | None:
+    """Installed yt-dlp version, or None when it is missing.
+
+    Package metadata is read first so a pip upgrade shows up immediately, even in a process
+    that already imported the old module.
+    """
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            return version("yt-dlp")
+        except PackageNotFoundError:
+            return None
+    except Exception:  # noqa: BLE001 - fall back to the module below
+        pass
+    try:
+        from yt_dlp.version import __version__
+    except ImportError:
+        return None
+    return __version__
+
+
+def ytdlp_latest(timeout: float = 4.0) -> str | None:
+    """Newest yt-dlp release on PyPI, or None when offline."""
+    try:
+        request = urllib.request.Request(
+            PYPI_YTDLP, headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}"}
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return str(json.load(response)["info"]["version"])
+    except Exception:  # noqa: BLE001 - offline is normal, the UI says so
+        return None
+
+
+def ytdlp_behind(installed: str | None, latest: str | None) -> bool:
+    """True when PyPI has a newer release than the installed one."""
+    if not installed or not latest:
+        return False
+    return _version_parts(installed) < _version_parts(latest)
+
+
+def _version_parts(version: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for chunk in version.replace("-", ".").split("."):
+        digits = "".join(ch for ch in chunk if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
 
 
 def playwright_browser_installed() -> bool:

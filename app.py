@@ -60,6 +60,12 @@ def get_engine() -> DownloadEngine:
     return engine
 
 
+@st.cache_data(ttl=1800, show_spinner=False)
+def latest_ytdlp_version() -> str | None:
+    """PyPI is only asked once in a while, never on every rerun."""
+    return cfg.ytdlp_latest()
+
+
 # ------------------------------------------------------------------------ scan thread
 
 
@@ -713,7 +719,7 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
     st.divider()
     st.markdown("#### Diagnostics")
     ffmpeg = cfg.find_ffmpeg()
-    diag = st.columns(3)
+    diag = st.columns(4)
     diag[0].markdown("**FFmpeg**  \n" + (f"✅ `{cfg.ffmpeg_version() or ffmpeg}`" if ffmpeg else "❌ not found"))
     diag[1].markdown(
         "**Playwright Chromium**  \n"
@@ -723,9 +729,20 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
         "**Local Whisper**  \n"
         + ("✅ faster-whisper installed" if transcriber.is_available() else "⚠️ optional, not installed")
     )
+    installed_ytdlp = cfg.ytdlp_version()
+    latest_ytdlp = latest_ytdlp_version()
+    if not installed_ytdlp:
+        ytdlp_cell = "❌ not installed"
+    else:
+        behind = cfg.ytdlp_behind(installed_ytdlp, latest_ytdlp)
+        ytdlp_cell = f"{'⚠️' if behind else '✅'} installed `{installed_ytdlp}`"
+        ytdlp_cell += f"  \nlatest `{latest_ytdlp}`" if latest_ytdlp else "  \nlatest unknown (offline)"
+        if behind:
+            ytdlp_cell += "  \nupdate available"
+    diag[3].markdown("**yt-dlp**  \n" + ytdlp_cell)
     st.caption(f"Settings file: `{cfg.CONFIG_PATH}` · database: `{cfg.DB_PATH}`")
 
-    buttons = st.columns(3)
+    buttons = st.columns(4)
     if buttons[0].button("🛠 Install / repair FFmpeg"):
         with st.spinner("Downloading FFmpeg (about 120 MB)…"):
             ok, output = _run_command(
@@ -745,6 +762,32 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
             )
         st.success("Whisper is ready.") if ok else st.error("Whisper installation failed.")
         st.code(output or "no output", language="text")
+
+    if buttons[3].button(
+        "⬆️ Update yt-dlp",
+        help="yt-dlp ships new extractors constantly; a sudden 'could not read this link' or "
+        "download failure is usually a stale yt-dlp rather than a broken app.",
+    ):
+        with st.spinner("Updating yt-dlp from PyPI…"):
+            ok, output = _run_command(
+                [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"]
+            )
+        if ok:
+            latest_ytdlp_version.clear()
+            new_version = cfg.ytdlp_version() or "the latest release"
+            _flash(
+                f"yt-dlp {new_version} installed. Restart the app so new downloads use it.",
+                "success",
+            )
+            st.rerun()
+        else:
+            st.error(
+                "yt-dlp update failed. The pip output below says why — usually no network, a proxy "
+                "or firewall blocking PyPI, or yt-dlp not being installed in this environment. "
+                "Check your connection and run the update again, or install it by hand with "
+                "`.venv\\Scripts\\pip install -U yt-dlp`."
+            )
+            st.code(output or "no output", language="text")
 
     if st.button("🧹 Clear temporary download data"):
         shutil.rmtree(cfg.WORK_DIR, ignore_errors=True)

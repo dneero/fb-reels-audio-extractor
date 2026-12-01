@@ -5,6 +5,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **One-click yt-dlp update** – Settings shows the installed yt-dlp version beside the latest
+  release on PyPI, flags when one is newer, and has an **Update yt-dlp** button that runs the
+  pip upgrade. Extractor drift is the usual reason a link that worked last week starts failing.
+
 ### Changed
 
 - The paused-video recovery now triggers on the HTTP status behind the failure (401, 403 or

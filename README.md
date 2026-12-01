@@ -95,7 +95,9 @@ Close the console window to stop the app.
    Files appear in the output folder (default `Music\Universal Web Media Extractor`).
 4. **History** – browse recorded downloads and export the metadata as CSV.
 5. **Settings** – bitrate, parallelism, delays (rate limiting), scroll behaviour, Whisper
-   options, diagnostics and one-click repair buttons for FFmpeg / Chromium / Whisper.
+   options, diagnostics (including installed versus latest yt-dlp) and one-click buttons to
+   update yt-dlp or repair FFmpeg / Chromium / Whisper. yt-dlp ships new extractors constantly,
+   so updating it is the first fix for a link that suddenly fails.
 
 ### File naming
 
