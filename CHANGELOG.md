@@ -3,7 +3,9 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.1] - 2026-12-01
+
+Resume decisions no longer depend on error wording, and yt-dlp updates from Settings.
 
 ### Added
 
