@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,7 +22,15 @@ class CanceledError(Exception):
 
 
 class DownloadFailure(RuntimeError):
-    """A download failed for a reason we can explain to the user."""
+    """A download failed for a reason we can explain to the user.
+
+    ``status`` carries the HTTP status yt-dlp hit, when one is known, so callers can decide
+    whether a retry is worth it without reading the user-facing message.
+    """
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass
@@ -94,14 +103,8 @@ def _friendly_error(message: str) -> str:
     return text.removeprefix("ERROR: ").strip() or "Download failed for an unknown reason."
 
 
-_EXPIRY_HINTS = (
-    "http error 403",
-    "403: forbidden",
-    "forbidden",
-    "expired",
-    "url signature",
-    "signature",
-)
+_RESTARTABLE_STATUSES = {401, 403, 410}
+_STATUS_IN_TEXT = re.compile(r"http error (\d{3})", re.IGNORECASE)
 
 
 def _partial_paths(workdir: Path, suffix: str) -> list[Path]:
@@ -118,13 +121,52 @@ def _partial_paths(workdir: Path, suffix: str) -> list[Path]:
             continue
         if ".part" in name or ".temp" in name or name.endswith(".ytdl"):
             found.add(path)
-    return sorted(found)
+    return list(found)
 
 
-def _resume_expired(message: str) -> bool:
-    """True when a failure looks like a stale signed URL rather than a real error."""
-    text = (message or "").lower()
-    return any(hint in text for hint in _EXPIRY_HINTS)
+def clear_partials(workdir: Path, suffix: str) -> int:
+    """Delete yt-dlp's leftover transfer state and report how many files went away."""
+    removed = 0
+    for path in _partial_paths(workdir, suffix):
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed += 1
+    return removed
+
+
+def _http_status(exc: BaseException) -> int | None:
+    """The HTTP status yt-dlp hit, read through the layers that wrap it.
+
+    ``DownloadError`` keeps the original exception in ``exc_info``, extractors keep theirs in
+    ``exc_info`` and ``cause``, and only ``HTTPError`` carries the status itself.
+    """
+    seen: set[int] = set()
+    pending: list[object] = [exc]
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        status = getattr(current, "status", None)
+        if isinstance(status, int) and 400 <= status <= 599:
+            return status
+        info = getattr(current, "exc_info", None)
+        if isinstance(info, tuple) and len(info) == 3:
+            pending.append(info[1])
+        for attr in ("cause", "__cause__", "__context__"):
+            pending.append(getattr(current, attr, None))
+    return None
+
+
+def _download_failure(exc: BaseException) -> DownloadFailure:
+    """Wrap a yt-dlp exception, keeping its HTTP status (from the object, else its message)."""
+    status = _http_status(exc)
+    if status is None:
+        match = _STATUS_IN_TEXT.search(str(exc) or "")
+        status = int(match.group(1)) if match else None
+    return DownloadFailure(_friendly_error(str(exc)), status=status)
 
 
 def _duration(info: dict) -> float:
@@ -169,30 +211,31 @@ def download_audio(
         on_log(f"Reusing already downloaded file for reel {req.reel_id}.", "info")
         on_progress(phase="finalize", stage="Finishing up", progress=0.9)
     else:
+        # A paused video keeps its .part/.ytdl state, and the site's signed fragment URLs
+        # expire while it sits there. Re-extracting resolves fresh links, but yt-dlp would
+        # still resume against the old fragment state and fail again, so drop that state and
+        # restart the item once from the beginning.
+        resuming = bool(_partial_paths(req.workdir, suffix)) if req.is_video else False
         try:
             meta = _download(req, on_progress=on_progress, should_pause=should_pause,
                              should_cancel=should_cancel, on_log=on_log)
         except DownloadFailure as exc:
-            # A paused video keeps its .part/.ytdl state, and the site's signed fragment URLs
-            # expire while it sits there. Re-extracting resolves fresh links, but yt-dlp would
-            # still resume against the old fragment state, which fails with HTTP 403. Drop that
-            # state and restart the item once from the beginning instead of surfacing the error.
             stale = _partial_paths(req.workdir, suffix) if req.is_video else []
-            if not stale or not _resume_expired(str(exc)):
+            if not stale or exc.status not in _RESTARTABLE_STATUSES:
                 raise
+            if resuming:
+                reason = "The paused video's fragment links had expired"
+            else:
+                reason = "The site rejected this video partway through the transfer"
             on_log(
-                "The paused video's download links had expired (HTTP 403). Restarting this "
-                "item from the beginning with fresh links.",
+                f"{reason} (HTTP {exc.status}). Restarting this item once with freshly "
+                "resolved links.",
                 "warning",
             )
-            for path in stale:
-                try:
-                    path.unlink()
-                except OSError as unlink_exc:
-                    on_log(f"Could not remove {path.name}: {unlink_exc}", "warning")
+            clear_partials(req.workdir, suffix)
             on_progress(
                 phase="download",
-                stage="Restarting video with fresh links",
+                stage="Restarting with fresh links",
                 progress=0.02,
                 speed=0,
                 eta=None,
@@ -383,9 +426,9 @@ def _download(
     except (PausedError, CanceledError):
         raise
     except yt_dlp.utils.DownloadError as exc:
-        raise DownloadFailure(_friendly_error(str(exc))) from exc
+        raise _download_failure(exc) from exc
     except Exception as exc:  # noqa: BLE001 - surfaced to the dashboard
-        raise DownloadFailure(_friendly_error(str(exc))) from exc
+        raise _download_failure(exc) from exc
 
     if should_cancel():
         raise CanceledError()

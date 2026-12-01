@@ -18,6 +18,7 @@ from .downloader import (
     DownloadFailure,
     DownloadRequest,
     PausedError,
+    clear_partials,
     download_audio,
 )
 from .platforms import canonical_url, item_key, platform_for
@@ -541,3 +542,9 @@ class DownloadEngine:
             )
         except Exception as exc:  # noqa: BLE001
             self.log(f"Could not record the failure in history: {exc}", "warning")
+        # Nothing will resume a failed job on its own, so its half-downloaded fragments are
+        # dead weight in data/work; a retry starts from freshly resolved links anyway.
+        suffix = ".mp4" if job.format == "mp4" else ".mp3"
+        removed = clear_partials(config.WORK_DIR / job.reel_id, suffix)
+        if removed:
+            self.log(f"Removed {removed} leftover partial file(s) for Reel {job.reel_id}.", "debug")

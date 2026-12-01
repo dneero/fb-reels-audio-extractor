@@ -3,6 +3,19 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The paused-video recovery now triggers on the HTTP status behind the failure (401, 403 or
+  410) instead of matching the user-facing error text, so rewording the user-facing messages can no
+  longer disable it, and the log only blames expired links when the job really was a resume.
+
+### Fixed
+
+- Failed downloads delete their leftover `.part`/`.ytdl` fragments, so `data\work` no longer
+  keeps dead transfer state for jobs that will not resume on their own.
+
 ## [1.4.0] - 2026-11-30
 
 Instagram joins the platform selector, and a resumed video recovers instead of failing.
