@@ -177,7 +177,10 @@ class HistoryDB:
     # -------------------------------------------------------------------- reads
 
     def completed_keys(self, format: str = "mp3") -> set[str]:
-        """Keys in the form ``platform:media_id`` for successful downloads of one format."""
+        """Keys in the form ``platform:media_id`` for successful downloads of one format.
+
+        Quality-agnostic; use :meth:`completed_qualities` to match the requested quality.
+        """
         with self._cursor() as cur:
             cur.execute(
                 "SELECT DISTINCT platform || ':' || reel_id FROM downloads "
@@ -185,6 +188,21 @@ class HistoryDB:
                 (format or "mp3",),
             )
             return {row[0] for row in cur.fetchall()}
+
+    def completed_qualities(self, format: str = "mp3") -> set[tuple[str, int]]:
+        """``(platform:media_id, quality)`` for successful downloads of one format.
+
+        ``quality`` is what the row's bitrate column means for that format: the MP3 bitrate,
+        or the MP4 height. History keeps one row per format and quality, so callers can tell
+        "already downloaded at 320 kbps" from "only downloaded at 128 kbps".
+        """
+        with self._cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT platform || ':' || reel_id, bitrate FROM downloads "
+                "WHERE status = 'done' AND format = ?",
+                (format or "mp3",),
+            )
+            return {(str(row[0]), int(row[1] or 0)) for row in cur.fetchall()}
 
     def completed_bitrates(self, reel_id: str, platform: str = "facebook") -> set[int]:
         with self._cursor() as cur:

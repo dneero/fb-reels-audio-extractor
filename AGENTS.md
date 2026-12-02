@@ -17,6 +17,7 @@ old slug, so imports and history paths must not be renamed casually.
 
 ```
 app.py                      Streamlit UI: sidebar + 4 tabs (Discover, Downloads, History, Settings)
+portable_launcher.py        Entry point of the frozen portable build (starts Streamlit in-process)
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium/Whisper discovery
 fb_reels/platforms.py       Platform registry: detection, id parsing, single/collection targets
 fb_reels/scraper.py         Playwright discovery for Facebook, YouTube and Instagram, login-gate detection
@@ -27,7 +28,12 @@ fb_reels/naming.py          File naming from captions and transcripts
 fb_reels/transcriber.py     Optional local faster-whisper transcription
 fb_reels/utils.py           Filename sanitising, rate limiter, formatting, logging
 scripts/install_ffmpeg.ps1  FFmpeg download into vendor/ffmpeg/bin
+scripts/build_portable.ps1  PyInstaller build + FFmpeg/Chromium copy into dist/
+packaging/portable.spec     PyInstaller spec for the one-folder portable build
+build_portable.bat          One-click portable build
+requirements-build.txt      PyInstaller only; never needed at runtime
 install.bat / run.bat       Automated setup and the one-click launcher
+docs/PORTABLE.txt           Readme copied into the portable folder
 docs/                       README screenshots
 data/                       runtime state: config.json, history.db, logs, work, models (git-ignored)
 vendor/                     downloaded FFmpeg build (git-ignored)
@@ -51,6 +57,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install_ffmpeg.ps1
 ```
 
 Always bind to `127.0.0.1`, never `0.0.0.0`.
+
+## Portable build
+
+`build_portable.bat` runs `scripts/build_portable.ps1`: PyInstaller on `packaging/portable.spec`,
+then FFmpeg from `vendor\ffmpeg\bin` is copied next to the exe. Chromium is only bundled with `-WithChromium`; otherwise `PLAYWRIGHT_BROWSERS_PATH` points at a Chromium Playwright
+already installed on the machine, and `scraper._launch_browser` falls back to Edge or Chrome
+(`channel="msedge"` then `"chrome"`). That keeps the folder around 450 MB. `Universal Web Media Extractor.exe --check` prints the resolved paths and launches the
+browser once, which is the quickest way to confirm a frozen build can still discover. `config.ROOT` points beside the exe when `sys.frozen` is set, so
+`data\`, `ffmpeg\` and `browsers\` travel with the folder, and `cfg.PORTABLE` disables the
+pip/PowerShell maintenance buttons that only make sense for a source install. Never bundle
+the dev venv, `data\` or logs into the build. Verify a build by starting
+`Universal Web Media Extractor.exe --no-browser --port 86xx`, loading that URL and checking
+the tabs render.
 
 ## Verify changes
 

@@ -308,6 +308,32 @@ async def _dismiss_dialogs(page) -> None:
             continue
 
 
+async def _launch_browser(pw: Any, headless: bool, error_type: type[Exception]) -> Any:
+    """Playwright's Chromium, or the Edge/Chrome already installed on the machine.
+
+    The portable build leaves Playwright's Chromium out to stay small; those browsers speak
+    the same protocol, so discovery still works without a second browser download.
+    """
+    try:
+        return await pw.chromium.launch(headless=headless)
+    except error_type as exc:
+        if "Executable doesn't exist" not in str(exc):
+            raise ScrapeError(
+                "The browser could not start. Run install.bat or use "
+                "Settings → Install Playwright browser."
+            ) from exc
+        last: BaseException = exc
+        for channel in ("msedge", "chrome"):
+            try:
+                return await pw.chromium.launch(headless=headless, channel=channel)
+            except error_type as channel_exc:
+                last = channel_exc
+        raise ScrapeError(
+            "Chromium is not installed for Playwright and no Microsoft Edge or Google Chrome "
+            "was found. Run install.bat or use Settings → Install Playwright browser."
+        ) from last
+
+
 async def _discover_async(
     platform_key: str,
     source_url: str,
@@ -395,13 +421,7 @@ async def _discover_async(
 
     try:
         async with async_playwright() as pw:
-            try:
-                browser = await pw.chromium.launch(headless=headless)
-            except PWError as exc:
-                raise ScrapeError(
-                    "Chromium is not installed for Playwright. Run install.bat or use "
-                    "Settings → Install Playwright browser."
-                ) from exc
+            browser = await _launch_browser(pw, headless, PWError)
             try:
                 context = await browser.new_context(
                     viewport={"width": 1440, "height": 950},

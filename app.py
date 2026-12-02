@@ -153,41 +153,69 @@ def _current_settings() -> cfg.Settings:
     ).normalized()
 
 
-def pick_folder(initial: str) -> str | None:
-    """Native Windows folder picker (PowerShell, no extra dependencies)."""
-    if sys.platform != "win32":
-        return None
-    start = initial if initial and Path(initial).is_dir() else str(Path.home())
-    safe_start = start.replace("'", "''")
-    script = (
-        "Add-Type -AssemblyName System.Windows.Forms | Out-Null\n"
-        "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog\n"
-        "$dialog.Description = 'Select the folder for extracted MP3 files'\n"
-        "$dialog.ShowNewFolderButton = $true\n"
-        f"$dialog.SelectedPath = '{safe_start}'\n"
-        "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
-        "{ Write-Output $dialog.SelectedPath }\n"
-    )
+def _existing_drives() -> list[str]:
+    return [f"{letter}:\\" for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{letter}:\\").exists()]
+
+
+def _subfolders(folder: Path) -> list[Path]:
     try:
-        proc = subprocess.run(
-            ["powershell", "-NoProfile", "-STA", "-Command", script],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        return sorted(
+            (
+                entry
+                for entry in folder.iterdir()
+                if entry.is_dir() and not entry.name.startswith(".")
+            ),
+            key=lambda p: p.name.lower(),
         )
-    except Exception as exc:  # noqa: BLE001
-        st.session_state["notice"] = f"Folder picker failed: {exc}"
-        return None
-    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
-    return lines[-1] if lines else None
+    except OSError:  # permission denied, removed drive, ...
+        return []
 
 
-def _browse_output_dir() -> None:
+@st.dialog("Choose the output folder", width="large")
+def folder_picker() -> None:
+    """In-app folder browser.
+
+    The previous PowerShell FolderBrowserDialog was modal to this Streamlit script, so the page
+    stopped answering while it was open and looked crashed. This browser lives in the page and
+    never blocks the server.
+    """
     ss = st.session_state
-    path = pick_folder(str(ss.get("set_output_dir", "")))
-    if path:
-        ss["set_output_dir"] = path
+    current = Path(str(ss.get("picker_dir") or "")).expanduser()
+    if not current.is_dir():
+        current = Path.home()
+    ss["picker_dir"] = str(current)
+    # Dialog content is a fragment: these reruns redraw the picker only, so the dialog stays
+    # open while browsing. Closing it (Escape, backdrop, X) leaves no state behind, so it can
+    # never come back on its own - only the Browse button opens it again.
+
+    st.caption(f"`{current}`")
+    if st.button("⬆ Up", disabled=current.parent == current):
+        ss["picker_dir"] = str(current.parent)
+        st.rerun(scope="fragment")
+
+    drives = _existing_drives()
+    if drives:
+        for column, drive in zip(st.columns(len(drives)), drives):
+            if column.button(drive, key=f"picker_drive_{drive}", use_container_width=True):
+                ss["picker_dir"] = drive
+                st.rerun(scope="fragment")
+
+    children = _subfolders(current)
+    listing = st.container(height=240)
+    if not children:
+        listing.caption("No subfolders here.")
+    for child in children:
+        if listing.button(child.name, key=f"picker_open_{child}", use_container_width=True):
+            ss["picker_dir"] = str(child)
+            st.rerun(scope="fragment")
+
+    actions = st.columns(2)
+    if actions[0].button("Use this folder", type="primary", use_container_width=True):
+        ss["pending_output_dir"] = str(current)
+        ss["notice"] = ("success", f"Output folder set to {current}")
+        st.rerun(scope="app")
+    if actions[1].button("Cancel", use_container_width=True):
+        st.rerun(scope="app")
 
 
 def _flash(message: str, kind: str = "success") -> None:
@@ -230,7 +258,9 @@ def render_sidebar(settings: cfg.Settings) -> None:
         st.divider()
         st.text_input("Output folder", key="set_output_dir")
         cols = st.columns(2)
-        cols[0].button("Browse…", on_click=_browse_output_dir)
+        if cols[0].button("Browse…"):
+            st.session_state["picker_dir"] = str(st.session_state.get("set_output_dir") or "")
+            folder_picker()
         if cols[1].button("Open folder"):
             open_in_explorer(st.session_state["set_output_dir"])
         st.selectbox(
@@ -254,7 +284,12 @@ def render_sidebar(settings: cfg.Settings) -> None:
             help="Higher resolution means a higher video bitrate. Best available keeps the "
             "highest-bitrate stream the site offers.",
         )
-        st.checkbox("Skip items already in history", key="set_skip_known")
+        st.checkbox(
+            "Skip items already in history",
+            key="set_skip_known",
+            help="Matches the selected format and bitrate (or MP4 quality), so an item saved "
+            "only at a lower bitrate is still downloaded.",
+        )
         st.divider()
         ffmpeg = cfg.find_ffmpeg()
         st.caption(("✅ FFmpeg ready" if ffmpeg else "❌ FFmpeg missing — run install.bat"))
@@ -464,7 +499,7 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
         if counts["duplicate"]:
             parts.append(f"{counts['duplicate']} already queued")
         if counts["known"]:
-            parts.append(f"{counts['known']} already downloaded")
+            parts.append(f"{counts['known']} already downloaded at this quality")
         _flash(" · ".join(parts), "success")
         ss["select_all_mode"] = False
         ss["editor_version"] = ss.get("editor_version", 0) + 1
@@ -721,10 +756,15 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
     ffmpeg = cfg.find_ffmpeg()
     diag = st.columns(4)
     diag[0].markdown("**FFmpeg**  \n" + (f"✅ `{cfg.ffmpeg_version() or ffmpeg}`" if ffmpeg else "❌ not found"))
-    diag[1].markdown(
-        "**Playwright Chromium**  \n"
-        + ("✅ installed" if cfg.playwright_browser_installed() else "❌ run the installer below")
-    )
+    bundled_browser = cfg.playwright_browser_installed()
+    system_browser = cfg.system_browser()
+    if bundled_browser:
+        browser_cell = "✅ installed"
+    elif system_browser:
+        browser_cell = f"✅ {system_browser[1]}"
+    else:
+        browser_cell = "❌ run the installer below"
+    diag[1].markdown("**Playwright Chromium**  \n" + browser_cell)
     diag[2].markdown(
         "**Local Whisper**  \n"
         + ("✅ faster-whisper installed" if transcriber.is_available() else "⚠️ optional, not installed")
@@ -743,19 +783,19 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
     st.caption(f"Settings file: `{cfg.CONFIG_PATH}` · database: `{cfg.DB_PATH}`")
 
     buttons = st.columns(4)
-    if buttons[0].button("🛠 Install / repair FFmpeg"):
+    if buttons[0].button("🛠 Install / repair FFmpeg", disabled=cfg.PORTABLE):
         with st.spinner("Downloading FFmpeg (about 120 MB)…"):
             ok, output = _run_command(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(cfg.ROOT / "scripts" / "install_ffmpeg.ps1")]
             )
         st.success("FFmpeg is ready.") if ok else st.error("FFmpeg installation failed.")
         st.code(output or "no output", language="text")
-    if buttons[1].button("🌐 Install Playwright Chromium"):
+    if buttons[1].button("🌐 Install Playwright Chromium", disabled=cfg.PORTABLE):
         with st.spinner("Downloading Chromium…"):
             ok, output = _run_command([sys.executable, "-m", "playwright", "install", "chromium"])
         st.success("Chromium is ready.") if ok else st.error("Chromium installation failed.")
         st.code(output or "no output", language="text")
-    if buttons[2].button("🗣 Install optional Whisper"):
+    if buttons[2].button("🗣 Install optional Whisper", disabled=cfg.PORTABLE):
         with st.spinner("Installing faster-whisper…"):
             ok, output = _run_command(
                 [sys.executable, "-m", "pip", "install", "-r", str(cfg.ROOT / "requirements-whisper.txt")]
@@ -767,6 +807,7 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
         "⬆️ Update yt-dlp",
         help="yt-dlp ships new extractors constantly; a sudden 'could not read this link' or "
         "download failure is usually a stale yt-dlp rather than a broken app.",
+        disabled=cfg.PORTABLE,
     ):
         with st.spinner("Updating yt-dlp from PyPI…"):
             ok, output = _run_command(
@@ -794,13 +835,37 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
         cfg.ensure_dirs()
         _flash("Temporary download data cleared. Partial files removed.", "success")
         st.rerun()
-    st.caption("Restart the app after installing FFmpeg from a fresh machine if the sidebar still shows it missing.")
+    if cfg.PORTABLE:
+        if cfg.BUNDLED_BROWSERS.is_dir():
+            browser_note = "its bundled Chromium"
+        elif bundled_browser:
+            browser_note = "the Playwright Chromium on this PC"
+        elif system_browser:
+            browser_note = system_browser[1]
+        else:
+            browser_note = "no browser found"
+        st.caption(
+            "Portable build: FFmpeg and yt-dlp are bundled and discovery uses "
+            f"{browser_note}, so the install and update buttons are disabled. Download a newer "
+            "portable build to update them."
+        )
+    else:
+        st.caption(
+            "Restart the app after installing FFmpeg from a fresh machine if the sidebar still "
+            "shows it missing."
+        )
 
 
 # ------------------------------------------------------------------------------- main
 
 
 def main() -> None:
+    # A folder picked in the dialog lands here first: the sidebar text field already exists in
+    # this run, so its key can only be set before that widget is created again.
+    pending_dir = st.session_state.pop("pending_output_dir", None)
+    if pending_dir:
+        st.session_state["set_output_dir"] = pending_dir
+
     disk_settings = cfg.load_settings()
     _seed_widget_defaults(disk_settings)
     settings = _current_settings()

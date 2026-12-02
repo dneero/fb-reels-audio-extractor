@@ -1,6 +1,6 @@
 # 🎵 Universal Web Media Extractor
 
-[![Version](https://img.shields.io/badge/version-1.4.1-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
+[![Version](https://img.shields.io/badge/version-1.4.2-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
@@ -10,6 +10,25 @@ discovery, yt-dlp for downloading, FFmpeg for audio extraction and MP4 merging, 
 for history and Streamlit for the dashboard. Optional offline transcription and smart
 naming use local Whisper (`faster-whisper`). No paid APIs, no cloud services, no account
 required.
+
+---
+
+## ⬇ Download
+
+**[Download the latest release](https://github.com/dneero/fb-reels-audio-extractor/releases/latest)** — no installer, no Python, no admin rights. Unzip and double-click
+`Universal Web Media Extractor.exe`.
+
+| Build | Download | Size | Use it when |
+| --- | --- | --- | --- |
+| **Portable (slim)** | [UniversalWebMediaExtractor-1.4.2-portable-slim-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.4.2-portable-slim-win64.zip) | ~180 MB | Your PC has **Microsoft Edge** (every Windows 11 machine) or Google Chrome — discovery borrows that browser |
+| **Portable with Chromium** | [UniversalWebMediaExtractor-1.4.2-portable-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.4.2-portable-win64.zip) | ~520 MB | No Edge or Chrome installed, or you want discovery to use its own bundled browser |
+
+Windows SmartScreen may warn about the unsigned exe on first launch: choose **More info →
+Run anyway**. Settings, history and logs stay in `data\` beside the exe, so the folder can be
+copied or moved as a whole. Close the console window to stop the app.
+
+Building it yourself is covered in [Portable build](#portable-build-no-installation); the
+source install below is for development.
 
 ---
 
@@ -76,6 +95,42 @@ optionally installs `faster-whisper` for offline transcription.
 Double-click **`run.bat`** (a one-click launcher — it runs the installer automatically if
 `.venv` is missing). The dashboard opens at <http://127.0.0.1:8501>.
 Close the console window to stop the app.
+
+## Portable build (no installation)
+
+`build_portable.bat` freezes the app into one folder you can copy anywhere:
+
+```
+dist\Universal Web Media Extractor Portable\
+    Universal Web Media Extractor.exe
+    _internal\     Python runtime and libraries (do not edit)
+    ffmpeg\bin\   bundled FFmpeg
+    data\         settings, history, logs - created on first run
+```
+
+Double-click the exe: no installer, no admin rights, no Python, no `pip`. It starts the same
+dashboard on <http://127.0.0.1:8501>, opens your browser, and keeps `data\` beside the exe, so
+copying the folder copies your settings and history too. The console window it opens is the
+stop button - close it to quit the app.
+
+The build reuses the `.venv`, so run `install.bat` once before building. FFmpeg is copied in
+from `vendor\`; when it is missing the script says so and the build still runs without it.
+Discovery reuses a browser that is already on the machine - Playwright's Chromium if it is
+installed, otherwise the **Microsoft Edge** that ships with Windows 11 or an installed Google
+Chrome - so no browser is bundled and the folder stays around 450 MB. Build with
+`scripts\build_portable.ps1 -WithChromium` to carry Playwright's Chromium and headless shell
+too (about 1.2 GB) for machines without any of them.
+
+Optional Whisper is left out to keep the folder small, so transcription remains a
+source-install feature. `Universal Web Media Extractor.exe --check` prints what the build
+found (FFmpeg, browsers, yt-dlp) and launches the browser once to prove discovery works.
+
+Memory is the same as `run.bat`: one Python process with Streamlit and pandas. About 150 MB
+of working set while idle, more while a scan drives a browser; the browser itself is the
+largest part of a scan.
+
+The build is a one-folder executable rather than a single file: a one-file exe re-extracts the
+whole runtime to `%TEMP%` on every launch, which is slower and uses more disk.
 
 ---
 
@@ -177,5 +232,6 @@ data/                       config.json, history.db, logs, temp work dirs, Whisp
 | `That does not look like a YouTube URL` | Use a channel URL (`youtube.com/@handle`) for a whole channel, or a video link for *Single URL* |
 | YouTube shows no titles | Scroll state differs by run; rescan, and update yt-dlp. Titles are read from the public grid |
 | Downloads fail with "Unable to extract" | Update yt-dlp: `.venv\Scripts\pip install -U yt-dlp` |
+| Log says YouTube runs without a JavaScript runtime | Expected and harmless: downloads work, a few exotic YouTube formats are left out. Nothing needs installing. Installing Deno is optional and yt-dlp picks it up automatically |
 | Port 8501 already in use | Close the other app, or run `run.bat` after editing the port |
 | Whisper is slow | Use a smaller model (`tiny`/`base`); the first run downloads the model into `data\models` |

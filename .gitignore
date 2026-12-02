@@ -11,6 +11,10 @@ data/
 # Bundled FFmpeg build (installed by scripts/install_ffmpeg.ps1, ~120 MB)
 vendor/
 
+# Portable build output (build_portable.bat)
+build/
+dist/
+
 # Tooling / secrets
 .freebuff/
 .env

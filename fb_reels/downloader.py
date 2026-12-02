@@ -58,6 +58,20 @@ class DownloadRequest:
         return (self.format or "mp3").lower() == "mp4"
 
 
+# yt-dlp warns, in three different ways, that YouTube's player/challenge code did not run.
+# None of them stops a download - some formats are simply not offered - so the message is
+# reported once, calmly, instead of as an alarming warning with install instructions.
+_JS_RUNTIME_NOTE = (
+    "YouTube is being read without a JavaScript helper, so a few formats are left out. "
+    "Downloads still work; nothing needs installing."
+)
+_JS_RUNTIME_HINTS = (
+    "no supported javascript runtime",
+    "challenge solver script",
+    "n challenge solving failed",
+)
+
+
 class _YdlLogger:
     """Route yt-dlp messages into the application log."""
 
@@ -73,7 +87,11 @@ class _YdlLogger:
         self._log(str(msg), "info")
 
     def warning(self, msg: str) -> None:
-        self._log(str(msg), "warning")
+        text = str(msg)
+        if any(hint in text.lower() for hint in _JS_RUNTIME_HINTS):
+            self._log(_JS_RUNTIME_NOTE, "info")
+            return
+        self._log(text, "warning")
 
     def error(self, msg: str) -> None:
         self._log(str(msg), "error")

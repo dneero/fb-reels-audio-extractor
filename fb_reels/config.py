@@ -5,14 +5,27 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import urllib.request
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 APP_NAME = "Universal Web Media Extractor"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 
-ROOT = Path(__file__).resolve().parent.parent
+def _app_root() -> Path:
+    """Folder that holds ``data``, ``vendor`` and the bundled tools.
+
+    A PyInstaller build keeps the Python code in a temporary bundle, so the folder next to the
+    exe is the root; a source checkout uses the repository root.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+ROOT = _app_root()
+PORTABLE = bool(getattr(sys, "frozen", False))
 DATA_DIR = ROOT / "data"
 LOG_DIR = DATA_DIR / "logs"
 WORK_DIR = DATA_DIR / "work"
@@ -21,6 +34,16 @@ CONFIG_PATH = DATA_DIR / "config.json"
 DB_PATH = DATA_DIR / "history.db"
 VENDOR_DIR = ROOT / "vendor"
 FFMPEG_DIR = VENDOR_DIR / "ffmpeg" / "bin"
+BUNDLED_BROWSERS = ROOT / "browsers"
+LIBRARY_BROWSERS = (
+    Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "ms-playwright"
+)
+if BUNDLED_BROWSERS.is_dir():  # portable build ships its own Chromium
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(BUNDLED_BROWSERS))
+elif PORTABLE:
+    # A frozen Playwright driver looks for browsers inside its own bundle, so point it at the
+    # browsers Playwright installed on this machine (or at the folder that is checked below).
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(LIBRARY_BROWSERS))
 
 BITRATES = (128, 192, 256, 320)
 FORMATS = ("mp3", "mp4")
@@ -65,7 +88,9 @@ class Settings:
         )
         s.concurrency = max(1, min(4, int(s.concurrency)))
         s.request_delay = max(0.0, min(120.0, float(s.request_delay)))
-        s.max_scrolls = max(1, min(300, int(s.max_scrolls)))
+        # Keep inside the slider's own range (5-200, steps of 5): a hand-edited or stale
+        # config.json must not hand a widget a value it refuses to render.
+        s.max_scrolls = max(5, min(200, int(s.max_scrolls) // 5 * 5))
         s.scroll_delay = max(0.5, min(20.0, float(s.scroll_delay)))
         if s.whisper_model not in WHISPER_MODELS:
             s.whisper_model = "base"
@@ -138,6 +163,23 @@ def find_ffmpeg() -> str | None:
         return str(Path(imageio_ffmpeg.get_ffmpeg_exe()).parent)
     except Exception:
         return None
+
+
+def find_node() -> str | None:
+    """JavaScript runtime for yt-dlp's YouTube extraction.
+
+    Playwright already ships Node for its driver, so pointing yt-dlp at that copy needs no
+    extra download and nothing to bundle; a Node on PATH is the fallback.
+    """
+    try:
+        import playwright
+
+        candidate = Path(playwright.__file__).resolve().parent / "driver" / "node.exe"
+        if candidate.is_file():
+            return str(candidate)
+    except Exception:  # noqa: BLE001 - Playwright may be absent in a trimmed install
+        pass
+    return shutil.which("node")
 
 
 def ffmpeg_version() -> str | None:
@@ -215,9 +257,29 @@ def _version_parts(version: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
+_SYSTEM_BROWSERS = (
+    ("msedge", "Microsoft Edge", ("Microsoft", "Edge", "Application", "msedge.exe")),
+    ("chrome", "Google Chrome", ("Google", "Chrome", "Application", "chrome.exe")),
+)
+
+
+def system_browser() -> tuple[str, str] | None:
+    """An installed Chromium-family browser Playwright can drive: ``(channel, label)``.
+
+    A portable build can leave Playwright's Chromium out and use the Edge or Chrome already
+    on a Windows 11 machine instead of downloading a second copy.
+    """
+    for channel, label, parts in _SYSTEM_BROWSERS:
+        for variable in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+            folder = os.environ.get(variable)
+            if folder and Path(folder).joinpath(*parts).exists():
+                return channel, label
+    return None
+
+
 def playwright_browser_installed() -> bool:
     """Best-effort check for a downloaded Playwright Chromium build."""
-    base = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or Path.home() / "AppData" / "Local" / "ms-playwright")
+    base = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or LIBRARY_BROWSERS)
     try:
         return any(p.name.startswith("chromium-") for p in base.iterdir())
     except OSError:

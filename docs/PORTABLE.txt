@@ -1,0 +1,55 @@
+Universal Web Media Extractor - portable build
+===============================================
+
+Run: double-click "Universal Web Media Extractor.exe".
+
+Your browser opens http://127.0.0.1:8501 on its own. Keep the console window open while you
+work and close it to stop the app. Nothing is installed: copy this whole folder to a USB
+stick or another Windows 11 machine and it runs there.
+
+What is in the folder
+  Universal Web Media Extractor.exe   the app (double-click this)
+  _internal\                          Python runtime and libraries, do not edit
+  ffmpeg\bin\                         bundled FFmpeg for MP3 extraction and MP4 merging
+  browsers\                           optional bundled Chromium (otherwise Edge is used)
+  data\                               created on first run: config.json, history.db,
+                                      logs, temporary work files
+  PORTABLE.txt                        this file
+
+Saved MP3/MP4 files go to Music\Universal Web Media Extractor unless you change the output
+folder in Settings. Settings and history stay in data\, so keeping the folder keeps your
+library.
+
+First run
+  Windows may show "Windows protected your PC" because the exe is unsigned. Choose
+  "More info" then "Run anyway". The app only binds to 127.0.0.1; it never opens a port to
+  the network and never uploads anything.
+
+Browser and extras
+  Discovery reuses a browser already on this PC: Playwright's Chromium when installed,
+  otherwise the Microsoft Edge that ships with Windows 11 or an installed Google Chrome. No
+  browser is bundled. A build made with "scripts\build_portable.ps1 -WithChromium" carries its
+  own Chromium in browsers\ for machines without any of them.
+
+  Local transcription (faster-whisper) is not bundled because it adds several hundred MB.
+  Use the source install (install.bat) if you want Whisper transcription.
+
+YouTube and JavaScript
+  YouTube works without a JavaScript runtime: downloads succeed, but a handful of exotic
+  formats are left out. The app says so once in the activity log as a note, not an error,
+  and nothing needs installing. Adding a JavaScript runtime would not change what you can
+  download, so none is bundled.
+
+Checking the build
+  "Universal Web Media Extractor.exe --check" prints the paths it found for FFmpeg, the
+  browser and yt-dlp, and opens the browser headless once to prove discovery can run.
+
+Updating
+  Download a newer portable build and copy your data\ folder into it. FFmpeg, Chromium and
+  yt-dlp ship with the build, so the Settings maintenance buttons are disabled here.
+
+Troubleshooting
+  The browser did not open      open http://127.0.0.1:8501 yourself
+  Port already in use          the app tries 8501-8510, then any free port
+  Discovery says no browser    Microsoft Edge is missing and no Chromium is bundled
+  Downloads fail               check that ffmpeg\bin\ffmpeg.exe exists

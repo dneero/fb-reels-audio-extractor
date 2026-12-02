@@ -3,6 +3,42 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] - 2026-12-01
+
+Portable Windows builds, a folder picker that cannot freeze the page, and quality-aware skips.
+
+### Added
+
+- **Portable Windows build** – `build_portable.bat` freezes the app into
+  `dist\Universal Web Media Extractor Portable`, a folder with the exe, Python runtime and FFmpeg
+  that runs on any Windows 11 machine without installing anything. Settings, history and logs stay
+  in `data\` beside the exe, so the folder can be copied to a USB stick. Discovery uses the
+  Microsoft Edge already on the machine, and `-WithChromium` bundles Playwright's Chromium for
+  machines without it.
+
+### Changed
+
+- **YouTube JavaScript runtime warning** – yt-dlp's three warnings about a missing JavaScript
+  runtime are now one calm log note explaining that downloads still work and nothing needs
+  installing. No runtime is bundled: Node already ships with Playwright, and the extra formats a
+  runtime unlocks also need a solver script yt-dlp fetches on demand, so the size cost would not
+  buy anything.
+
+### Fixed
+
+- **Browse for output folder no longer hangs the page** – the chooser is an in-page dialog
+  now. The old native Windows dialog ran synchronously inside the Streamlit script, so the
+  browser stopped answering (and looked crashed) until it was closed, and every extra click left
+  another hidden dialog behind.
+- **Folder chooser opens only on Browse, and hides dotfolders** – closing it with Escape, the
+  close button or a click outside no longer brings it back on the next rerun, and names such as
+  `.cache`, `.config` or `.cargo` are left out of the listing.
+- **Skip already downloaded** – the check now compares the requested format and bitrate (or
+  MP4 quality) with the history row, so asking for a higher bitrate no longer skips an item that
+  is only present at a lower one.
+- **Out-of-range settings file** – `max_scrolls` is clamped to the Settings slider's 5-200 range
+  on load, so a hand-edited or stale `data\config.json` no longer makes the app fail to render.
+
 ## [1.4.1] - 2026-12-01
 
 Resume decisions no longer depend on error wording, and yt-dlp updates from Settings.

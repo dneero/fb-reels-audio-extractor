@@ -45,11 +45,17 @@ STATUS_LABELS = {
 }
 
 
-def _history_bitrate(snapshot: dict[str, Any]) -> int:
+def _history_quality(format: str, bitrate: int, video_quality: int) -> int:
     """History rows store the MP3 bitrate, or the MP4 height, as the quality key."""
-    if snapshot.get("format") == "mp4":
-        return int(snapshot.get("video_quality") or 0)
-    return int(snapshot.get("bitrate") or 0)
+    return int(video_quality if format == "mp4" else bitrate)
+
+
+def _history_bitrate(snapshot: dict[str, Any]) -> int:
+    return _history_quality(
+        str(snapshot.get("format") or "mp3"),
+        int(snapshot.get("bitrate") or 0),
+        int(snapshot.get("video_quality") or 0),
+    )
 
 
 @dataclass
@@ -179,24 +185,28 @@ class DownloadEngine:
         bitrate = int(bitrate or self._settings.bitrate)
         fmt = str(format or getattr(self._settings, "format", "mp3"))
         quality = int(video_quality or getattr(self._settings, "video_quality", 720))
+        wanted = _history_quality(fmt, bitrate, quality)
         added = duplicate = known = 0
         with self._cond:
-            queued_keys = {
-                f"{item_key(job.platform, job.reel_id)}:{job.format}"
+            queued = {
+                (item_key(job.platform, job.reel_id), job.format,
+                 _history_quality(job.format, job.bitrate, job.video_quality))
                 for job in self._jobs.values()
                 if job.status not in {"done", "canceled"}
             }
-            known_keys = self._db.completed_keys(fmt) if skip_known else set()
+            # History keeps one row per format and quality, so an item already saved at
+            # another bitrate or height is a new download rather than a skip.
+            done = self._db.completed_qualities(fmt) if skip_known else set()
             for reel in reels:
                 reel_id = str(reel.get("reel_id") or "").strip()
                 if not reel_id:
                     continue
                 platform = str(reel.get("platform") or "facebook")
-                key = f"{item_key(platform, reel_id)}:{fmt}"
-                if key in queued_keys:
+                media = item_key(platform, reel_id)
+                if (media, fmt, wanted) in queued:
                     duplicate += 1
                     continue
-                if key in known_keys:
+                if (media, wanted) in done:
                     known += 1
                     continue
                 job = Job(
@@ -212,7 +222,7 @@ class DownloadEngine:
                 )
                 self._jobs[job.job_id] = job
                 self._order.append(job.job_id)
-                queued_keys.add(key)
+                queued.add((media, fmt, wanted))
                 added += 1
             self._cond.notify_all()
         if added:
@@ -221,7 +231,7 @@ class DownloadEngine:
         if duplicate:
             self.log(f"Skipped {duplicate} item(s) already in the queue.", "info")
         if known:
-            self.log(f"Skipped {known} item(s) already downloaded.", "info")
+            self.log(f"Skipped {known} item(s) already downloaded at this quality.", "info")
         return {"added": added, "duplicate": duplicate, "known": known}
 
     # ------------------------------------------------------------- job controls
