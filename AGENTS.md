@@ -4,8 +4,8 @@ Guidance for contributors and coding agents working on Universal Web Media Extra
 
 ## What this is
 
-A local Windows 11 app: a Streamlit dashboard, Playwright discovery, yt-dlp + FFmpeg MP3
-extraction and MP4 merging, and SQLite history. Discovery supports Facebook Reels,
+A local Windows 11 app: a Streamlit dashboard, Playwright discovery, yt-dlp + FFmpeg audio
+extraction (MP3, FLAC, WAV or the site's untouched stream) and MP4 merging, and SQLite history. Discovery supports Facebook Reels,
 YouTube (channels and single videos) and Instagram (profiles and single Reels/posts). Everything runs on the user's machine. There is no
 cloud service, no paid AI API and no server beyond Streamlit bound to `127.0.0.1`.
 
@@ -21,7 +21,7 @@ portable_launcher.py        Entry point of the frozen portable build (starts Str
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium/Whisper discovery
 fb_reels/platforms.py       Platform registry: detection, id parsing, single/collection targets
 fb_reels/scraper.py         Playwright discovery for Facebook, YouTube and Instagram, login-gate detection
-fb_reels/downloader.py      yt-dlp download, MP3 extraction / MP4 merge, pause/cancel hooks
+fb_reels/downloader.py      yt-dlp download, MP3/FLAC/WAV extraction / MP4 merge, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/db.py              SQLite history and CSV export
 fb_reels/naming.py          File naming from captions and transcripts
@@ -93,8 +93,8 @@ Streamlit exception.
   `collection_targets` for channels/profiles, and rejection of a collection URL in single mode
   (it raises `ValueError`).
 - **Download changes** – exercise `download_audio` against a file served locally
-  (`python -m http.server`) instead of a third-party site, and check the MP3 duration and bitrate
-  with `ffprobe`. For MP4, pass `format="mp4"`/`video_quality=360` and confirm one merged file with
+  (`python -m http.server`) instead of a third-party site, and check the duration and bitrate of
+  every audio quality with `ffprobe` (MP3 bitrate, FLAC/WAV lossless, original keeps its codec). For MP4, pass `format="mp4"`/`video_quality=360` and confirm one merged file with
   a video and an audio stream whose height is within the requested limit.
 - **Queue changes** – stub `fb_reels.engine.download_audio` to test pause/resume/retry without network.
 
@@ -114,9 +114,12 @@ message that the UI displays. Scope is limited to public content a signed-out vi
   changes it only through engine methods (`add_reels`, `pause_job`, `resume_job`, `retry_job`, ...).
 - History writes go through `HistoryDB`; keep the `(platform, reel_id, format, bitrate)` upsert
   behaviour and the `platform:media_id` dedupe key from `fb_reels.platforms.item_key`. The `bitrate`
-  column holds the MP3 bitrate for audio rows and the height (e.g. 720) for video rows.
-- Output format lives in `config.FORMATS` (`mp3`/`mp4`) and `config.VIDEO_QUALITIES`; the downloader
-  branches on `DownloadRequest.is_video`. Keep MP3 and MP4 downloads separate in history.
+  column holds the audio quality key for audio rows (`128`-`320` MP3, `1000` FLAC, `1411` WAV,
+  `0` original) and the height (e.g. 720) for video rows.
+- Output format lives in `config.FORMATS` (`mp3`/`mp4`), `config.AUDIO_QUALITIES` and
+  `config.VIDEO_QUALITIES`; `config.audio_codec`/`audio_suffix` map an audio quality key to the
+  FFmpeg encoder and output extension, and the downloader branches on `DownloadRequest.is_video`.
+  Keep audio and MP4 downloads separate in history.
 - Platform-specific URL knowledge belongs in `fb_reels/platforms.py`, not in the UI or utils.
 - `.bat` files must stay CRLF (`.gitattributes` enforces it) and self-locate with `cd /d "%~dp0"`.
 - The version lives in `fb_reels/config.py` (`APP_VERSION`), `pyproject.toml` and `CHANGELOG.md`.

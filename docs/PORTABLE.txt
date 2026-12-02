@@ -10,13 +10,14 @@ stick or another Windows 11 machine and it runs there.
 What is in the folder
   Universal Web Media Extractor.exe   the app (double-click this)
   _internal\                          Python runtime and libraries, do not edit
-  ffmpeg\bin\                         bundled FFmpeg for MP3 extraction and MP4 merging
+  ffmpeg\bin\                         bundled FFmpeg for audio extraction (MP3/FLAC/WAV) and
+                                      MP4 merging
   browsers\                           optional bundled Chromium (otherwise Edge is used)
   data\                               created on first run: config.json, history.db,
                                       logs, temporary work files
   PORTABLE.txt                        this file
 
-Saved MP3/MP4 files go to Music\Universal Web Media Extractor unless you change the output
+Saved audio/video files go to Music\Universal Web Media Extractor unless you change the output
 folder in Settings. Settings and history stay in data\, so keeping the folder keeps your
 library.
 

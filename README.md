@@ -1,11 +1,12 @@
 # 🎵 Universal Web Media Extractor
 
-[![Version](https://img.shields.io/badge/version-1.4.2-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
+[![Version](https://img.shields.io/badge/version-1.5.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
 A local Windows 11 desktop app that turns **public** Facebook Reels, **YouTube** videos and
-**Instagram** Reels into **MP3 audio** or **MP4 video**. It uses a real browser (Playwright) for
+**Instagram** Reels into **MP3, FLAC or WAV audio** (or the site's own untouched stream) or **MP4
+video**. It uses a real browser (Playwright) for
 discovery, yt-dlp for downloading, FFmpeg for audio extraction and MP4 merging, SQLite
 for history and Streamlit for the dashboard. Optional offline transcription and smart
 naming use local Whisper (`faster-whisper`). No paid APIs, no cloud services, no account
@@ -20,8 +21,8 @@ required.
 
 | Build | Download | Size | Use it when |
 | --- | --- | --- | --- |
-| **Portable (slim)** | [UniversalWebMediaExtractor-1.4.2-portable-slim-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.4.2-portable-slim-win64.zip) | ~180 MB | Your PC has **Microsoft Edge** (every Windows 11 machine) or Google Chrome — discovery borrows that browser |
-| **Portable with Chromium** | [UniversalWebMediaExtractor-1.4.2-portable-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.4.2-portable-win64.zip) | ~520 MB | No Edge or Chrome installed, or you want discovery to use its own bundled browser |
+| **Portable (slim)** | [UniversalWebMediaExtractor-1.5.0-portable-slim-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.5.0-portable-slim-win64.zip) | ~180 MB | Your PC has **Microsoft Edge** (every Windows 11 machine) or Google Chrome — discovery borrows that browser |
+| **Portable with Chromium** | [UniversalWebMediaExtractor-1.5.0-portable-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.5.0-portable-win64.zip) | ~520 MB | No Edge or Chrome installed, or you want discovery to use its own bundled browser |
 
 Windows SmartScreen may warn about the unsigned exe on first launch: choose **More info →
 Run anyway**. Settings, history and logs stay in `data\` beside the exe, so the folder can be
@@ -47,9 +48,9 @@ source install below is for development.
 | Duplicate elimination | Items are keyed by `platform:id`, so the same id on two platforms stays distinct |
 | Preview before downloading | Sortable, selectable table with platform, title, views, author, id and history status |
 | Bulk selection | Checkbox column plus *Select all* / *Clear*, then one **Add to queue** button |
-| Output formats | **MP3 (audio)** or **MP4 (video)**, chosen in the sidebar before queuing |
-| MP3 extraction | yt-dlp + FFmpeg `FFmpegExtractAudio` post-processor |
-| MP3 bitrate | 128 / 192 / 256 / 320 kbps selector |
+| Output formats | **MP3 / FLAC / WAV (audio)** or **MP4 (video)**, chosen in the sidebar before queuing |
+| Audio extraction | yt-dlp + FFmpeg `FFmpegExtractAudio`: MP3, lossless FLAC or uncompressed WAV |
+| Audio quality | 128 / 192 / 256 / 320 kbps MP3, **FLAC (lossless)** and **WAV (uncompressed)** for bitrates above 320, or **Original** (the site's own stream, no re-encode) |
 | MP4 video | Best video stream + audio merged into one MP4 by FFmpeg |
 | MP4 quality | 360p / 480p / 720p / 1080p / Best available — the bitrate follows the resolution |
 | Real-time progress | Live fragment dashboard: per-Reel progress, speed, ETA, queue metrics, log |
@@ -136,9 +137,9 @@ whole runtime to `%TEMP%` on every launch, which is slower and uses more disk.
 
 ## Usage
 
-0. **Output** – in the sidebar pick **Format**: *MP3 (audio)* with a bitrate, or *MP4 (video)*
-   with a quality preset. The choice applies to everything you queue next, and each format
-   keeps its own selection.
+0. **Output** – in the sidebar pick **Format**: *MP3 (audio)* with an audio quality, or *MP4
+   (video)* with a quality preset. The choice applies to everything you queue next, and each
+   format keeps its own selection.
 1. **Discover** – choose a **Platform** (Facebook, YouTube or Instagram) and a mode. With
    *Whole page / channel*, paste a public page, channel or profile URL
    (`https://www.facebook.com/somepage`, `https://www.youtube.com/@NASA`,
@@ -149,7 +150,7 @@ whole runtime to `%TEMP%` on every launch, which is slower and uses more disk.
 3. **Downloads** – watch live progress, pause/resume per Reel or everything, retry failures.
    Files appear in the output folder (default `Music\Universal Web Media Extractor`).
 4. **History** – browse recorded downloads and export the metadata as CSV.
-5. **Settings** – bitrate, parallelism, delays (rate limiting), scroll behaviour, Whisper
+5. **Settings** – audio quality, parallelism, delays (rate limiting), scroll behaviour, Whisper
    options, diagnostics (including installed versus latest yt-dlp) and one-click buttons to
    update yt-dlp or repair FFmpeg / Chromium / Whisper. yt-dlp ships new extractors constantly,
    so updating it is the first fix for a link that suddenly fails.
@@ -158,10 +159,14 @@ whole runtime to `%TEMP%` on every launch, which is slower and uses more disk.
 
 ```
 YYYY-MM-DD - Author - Caption or transcript excerpt.mp3
+YYYY-MM-DD - Author - Caption or transcript excerpt.flac
+YYYY-MM-DD - Author - Caption or transcript excerpt.wav
+YYYY-MM-DD - Author - Caption or transcript excerpt.m4a
 YYYY-MM-DD - Author - Caption or transcript excerpt.mp4
 ```
 
-The extension follows the selected **Format**; the text part is built the same way for both.
+The extension follows the selected **Format** and audio quality; *Original* keeps the container
+the site served, so it is usually `.m4a`. The text part is built the same way for every format.
 
 If a caption is empty, the first words of the local transcript are used (when enabled);
 otherwise `Reel <id>` is used. Names are sanitised for Windows and never overwrite an
@@ -209,7 +214,7 @@ app.py                      Streamlit dashboard (discovery, downloads, history, 
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium discovery
 fb_reels/platforms.py       Platform registry: URL detection, ids, single/collection targets
 fb_reels/scraper.py         Playwright discovery for Facebook, YouTube and Instagram, login-wall detection
-fb_reels/downloader.py      yt-dlp download, MP3 extraction / MP4 merge, pause/cancel hooks
+fb_reels/downloader.py      yt-dlp download, MP3/FLAC/WAV extraction / MP4 merge, pause/cancel hooks
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/transcriber.py     Optional local Whisper (faster-whisper)
 fb_reels/naming.py          Intelligent file naming

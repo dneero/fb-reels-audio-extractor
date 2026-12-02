@@ -3,6 +3,32 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-02
+
+Higher-quality audio than MP3 allows, and an option that leaves the source untouched.
+
+### Added
+
+- **FLAC and WAV audio** – the sidebar's audio selector no longer stops at 320 kbps. MP3 itself
+  cannot go above 320, so the new tiers use a lossless encoder instead: *FLAC (lossless)* lands
+  around 700-1100 kbps and *WAV (uncompressed)* is 16-bit/44.1 kHz stereo PCM at 1,411 kbps.
+- **Original quality** – the stream the site serves is saved exactly as it arrived, container and
+  all (usually `.m4a`), with no re-encode, so nothing is lost to a transcode. If the site only
+  offers a low-bitrate audio track, that is what lands in the file.
+- **Download timestamps** – every completed job in Downloads shows when it started, when it ended,
+  the date and how long it took, next to the saved path.
+
+### Changed
+
+- **Audio selector** – renamed *Audio quality*, with MP3 (128 / 192 / 256 / 320 kbps), FLAC, WAV
+  and Original listed together. History keeps the tiers apart through the existing per-quality
+  key, so switching quality still downloads an item again instead of skipping it, and the History
+  *Format* column names the real container (MP3, FLAC, WAV or ORIGINAL) rather than always MP3.
+- **Queue** – a quality of 0 (Original) now means the original stream rather than falling back to
+  the saved bitrate.
+- **Add to queue** – the button is larger and green, and a successful add switches to the
+  Downloads tab so the new job and its progress are visible straight away.
+
 ## [1.4.2] - 2026-12-01
 
 Portable Windows builds, a folder picker that cannot freeze the page, and quality-aware skips.

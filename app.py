@@ -254,7 +254,7 @@ def _run_command(args: list[str], timeout: int = 1200) -> tuple[bool, str]:
 def render_sidebar(settings: cfg.Settings) -> None:
     with st.sidebar:
         st.markdown(f"## 🎵 {cfg.APP_NAME}")
-        st.caption("Public videos → MP3 audio or MP4 video, entirely on this PC.")
+        st.caption("Public videos → MP3, FLAC or WAV audio, or MP4 video, entirely on this PC.")
         st.divider()
         st.text_input("Output folder", key="set_output_dir")
         cols = st.columns(2)
@@ -270,10 +270,13 @@ def render_sidebar(settings: cfg.Settings) -> None:
             key="set_format",
         )
         st.selectbox(
-            "MP3 bitrate (kbps)",
-            options=cfg.BITRATES,
+            "Audio quality",
+            options=cfg.AUDIO_QUALITIES,
+            format_func=cfg.bitrate_label,
             key="set_bitrate",
             disabled=st.session_state["set_format"] != "mp3",
+            help="MP3 stops at 320 kbps, so FLAC (lossless) and WAV (uncompressed) go higher. "
+            "Original saves the stream the site serves without re-encoding it.",
         )
         st.selectbox(
             "MP4 quality (bitrate follows resolution)",
@@ -410,6 +413,36 @@ def render_discover(engine: DownloadEngine, db: HistoryDB, settings: cfg.Setting
     _render_reel_table(engine, db, settings)
 
 
+# The queue button is the one action that matters on Discover, so it is styled as a large green
+# call to action instead of the theme's default primary colour. Streamlit gives every widget an
+# ``st-key-<key>`` wrapper class, which is what this targets.
+_QUEUE_BUTTON_CSS = """
+<style>
+.st-key-add_to_queue button:not(:disabled) {
+    background-color: #1e8e3e;
+    border: 1px solid #1e8e3e;
+    color: #ffffff;
+    font-size: 1.05rem;
+    font-weight: 600;
+    min-height: 3.1rem;
+    padding: 0.65rem 1.1rem;
+}
+.st-key-add_to_queue button:not(:disabled):hover {
+    background-color: #17702f;
+    border-color: #17702f;
+}
+.st-key-add_to_queue button:not(:disabled):focus:not(:active) {
+    border-color: #17702f;
+    color: #ffffff;
+}
+.st-key-add_to_queue button p {
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+</style>
+"""
+
+
 def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Settings) -> None:
     ss = st.session_state
     reels = ss.get("reels") or []
@@ -464,6 +497,7 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
     action_col, select_col, clear_col, info_col = st.columns(
         [2.2, 1, 1, 2.4], vertical_alignment="bottom"
     )
+    st.markdown(_QUEUE_BUTTON_CSS, unsafe_allow_html=True)
     profile = ss.get("scan_profile") or ""
     info_col.caption(
         f"**{len(reels)}** unique items"
@@ -480,7 +514,9 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
         st.rerun()
     if action_col.button(
         f"⬇ Add {len(selected)} selected to queue",
+        key="add_to_queue",
         type="primary",
+        width="stretch",
         disabled=not selected,
     ):
         lookup = {
@@ -503,6 +539,7 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
         _flash(" · ".join(parts), "success")
         ss["select_all_mode"] = False
         ss["editor_version"] = ss.get("editor_version", 0) + 1
+        ss["pending_tab"] = "downloads"  # the rerun below opens the Downloads tab
         st.rerun()
 
     for note in ss.get("scan_notes") or []:
@@ -519,7 +556,29 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
 def _format_summary(job: dict) -> str:
     if job.get("format") == "mp4":
         return "MP4 · " + cfg.quality_label(job.get("video_quality") or 0)
-    return f"MP3 · {job['bitrate']} kbps"
+    quality = int(job.get("bitrate") or 0)
+    if cfg.audio_codec(quality) == "copy":
+        suffix = Path(job.get("filename") or job.get("file_path") or "").suffix.lstrip(".")
+        return f"Original · {suffix.upper()}" if suffix else "Original · no re-encode"
+    return cfg.bitrate_label(quality)
+
+
+def _render_timing(job: dict) -> None:
+    """When a finished job ran, as four labelled stamps."""
+    finished = float(job.get("finished_at") or 0)
+    if not finished:
+        return
+    started = float(job.get("started_at") or job.get("added_at") or finished)
+    elapsed = max(0.0, finished - started)
+    stamps = [
+        ("Starting Time", time.strftime("%H:%M:%S", time.localtime(started))),
+        ("Ending Time", time.strftime("%H:%M:%S", time.localtime(finished))),
+        ("Date", time.strftime("%Y-%m-%d", time.localtime(finished))),
+        ("Time took", human_duration(elapsed) if elapsed >= 1 else "<1s"),
+    ]
+    columns = st.columns(len(stamps))
+    for column, (label, value) in zip(columns, stamps):
+        column.caption(f"{label}: **{value}**")
 
 
 def _render_job(engine: DownloadEngine, job: dict) -> None:
@@ -552,6 +611,8 @@ def _render_job(engine: DownloadEngine, job: dict) -> None:
                 st.error(job["error"], icon="⚠️")
             elif job["status"] == "done" and job["file_path"]:
                 st.caption(f"Saved: {job['file_path']}")
+            if job["status"] == "done":
+                _render_timing(job)
         with action_col:
             row = st.columns(2)
             slot = 0
@@ -649,7 +710,11 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
         [
             {
                 "Platform": platform_for(str(row.get("platform") or "facebook")).label,
-                "Format": str(row.get("format") or "mp3").upper(),
+                "Format": (
+                    "MP4"
+                    if str(row.get("format") or "mp3") == "mp4"
+                    else cfg.audio_format_name(int(row["bitrate"] or 0))
+                ),
                 "File": row["filename"] or "—",
                 "Author": row["author"] or "—",
                 "Caption": (row["caption"] or "—")[:100],
@@ -865,6 +930,10 @@ def main() -> None:
     pending_dir = st.session_state.pop("pending_output_dir", None)
     if pending_dir:
         st.session_state["set_output_dir"] = pending_dir
+    # "Add to queue" jumps to Downloads. The tabs widget already exists in this run, so its
+    # selection can only be changed before it is created again.
+    if st.session_state.pop("pending_tab", None):
+        st.session_state["main_tabs"] = "2 · Downloads"
 
     disk_settings = cfg.load_settings()
     _seed_widget_defaults(disk_settings)
@@ -890,8 +959,9 @@ def main() -> None:
     if not cfg.find_ffmpeg():
         st.warning("FFmpeg was not found. Run install.bat, or use Settings → Install / repair FFmpeg.")
 
+    tab_labels = ["1 · Discover", "2 · Downloads", "3 · History", "4 · Settings & Diagnostics"]
     discover_tab, downloads_tab, history_tab, settings_tab = st.tabs(
-        ["1 · Discover", "2 · Downloads", "3 · History", "4 · Settings & Diagnostics"]
+        tab_labels, default=tab_labels[0], key="main_tabs", on_change="rerun"
     )
     with discover_tab:
         render_discover(engine, db, settings)

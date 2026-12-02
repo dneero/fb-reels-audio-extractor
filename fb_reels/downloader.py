@@ -1,4 +1,4 @@
-"""Download with yt-dlp: MP3 audio extraction or MP4 video, using FFmpeg."""
+"""Download with yt-dlp: MP3/FLAC/WAV audio or MP4 video, using FFmpeg."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
+
+from .config import audio_codec, audio_suffix
 
 ProgressCB = Callable[..., None]
 LogCB = Callable[[str, str], None]
@@ -125,13 +127,14 @@ _RESTARTABLE_STATUSES = {401, 403, 410}
 _STATUS_IN_TEXT = re.compile(r"http error (\d{3})", re.IGNORECASE)
 
 
-def _partial_paths(workdir: Path, suffix: str) -> list[Path]:
+def _partial_paths(workdir: Path, suffix: str | None) -> list[Path]:
     """yt-dlp's leftover state for a paused or failed transfer in this work folder.
 
     Separate video/audio streams keep format ids in the name (``source.f137.mp4.part``),
     which is why the whole ``source*`` family is inspected rather than one exact name.
+    ``suffix`` is None for the original quality, whose container is only known afterwards.
     """
-    finished = f"source{suffix}"
+    finished = f"source{suffix}" if suffix else ""
     found: set[Path] = set()
     for path in workdir.glob("source*"):
         name = path.name
@@ -142,7 +145,7 @@ def _partial_paths(workdir: Path, suffix: str) -> list[Path]:
     return list(found)
 
 
-def clear_partials(workdir: Path, suffix: str) -> int:
+def clear_partials(workdir: Path, suffix: str | None) -> int:
     """Delete yt-dlp's leftover transfer state and report how many files went away."""
     removed = 0
     for path in _partial_paths(workdir, suffix):
@@ -152,6 +155,21 @@ def clear_partials(workdir: Path, suffix: str) -> int:
             continue
         removed += 1
     return removed
+
+
+def _source_file(workdir: Path, suffix: str | None) -> Path | None:
+    """The downloaded media in this work folder, or None before it exists.
+
+    With no suffix (the original quality) the site decides the container, so the finished
+    ``source*`` file is picked out of the folder instead of being predicted.
+    """
+    if suffix:
+        path = workdir / f"source{suffix}"
+        return path if path.is_file() else None
+    for path in sorted(workdir.glob("source.*")):
+        if path.is_file() and not path.name.endswith((".part", ".ytdl", ".temp")):
+            return path
+    return None
 
 
 def _http_status(exc: BaseException) -> int | None:
@@ -202,7 +220,11 @@ def download_audio(
     should_cancel: Callable[[], bool],
     on_log: LogCB,
 ) -> dict:
-    """Download one item as MP3 audio or MP4 video, optionally transcribe, and place it in the output dir."""
+    """Download one item as audio or MP4 video, optionally transcribe, and place it in the output dir.
+
+    Audio becomes MP3 at the chosen bitrate, lossless FLAC, uncompressed WAV, or - for the
+    original quality - stays in the container the site served it in.
+    """
     try:
         import yt_dlp
     except ImportError as exc:  # pragma: no cover - install issue
@@ -216,12 +238,12 @@ def download_audio(
     req.workdir.mkdir(parents=True, exist_ok=True)
     req.output_dir.mkdir(parents=True, exist_ok=True)
 
-    suffix = ".mp4" if req.is_video else ".mp3"
-    media_path = req.workdir / f"source{suffix}"
+    suffix = ".mp4" if req.is_video else audio_suffix(req.bitrate)
+    media_path = _source_file(req.workdir, suffix)
     meta_path = req.workdir / "meta.json"
     meta: dict = {}
 
-    if media_path.exists() and meta_path.exists():
+    if media_path is not None and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -261,13 +283,20 @@ def download_audio(
             meta = _download(req, on_progress=on_progress, should_pause=should_pause,
                              should_cancel=should_cancel, on_log=on_log)
         meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        # The original quality keeps whatever container the site served, so the file can
+        # only be named once the transfer has finished.
+        media_path = _source_file(req.workdir, suffix)
 
-    if not media_path.exists():
+    if media_path is None:
         leftovers = sorted(p.name for p in req.workdir.iterdir() if p.is_file())
+        label = (suffix or "audio").lstrip(".").upper()
         raise DownloadFailure(
-            f"FFmpeg did not produce an {suffix.lstrip('.').upper()} file. Details: "
+            f"FFmpeg did not produce the {label} file. Details: "
             + (", ".join(leftovers) or "no files")
         )
+
+    # Audio can also arrive in the site's own container (.m4a, .webm, .opus).
+    out_suffix = media_path.suffix.lower() or ".bin"
 
     if should_cancel():
         raise CanceledError()
@@ -316,8 +345,8 @@ def download_audio(
         upload_date=meta.get("upload_date"),
         use_transcript=req.name_from_transcript,
     )
-    on_progress(phase="finalize", stage=f"Writing {suffix.lstrip('.').upper()}", progress=0.98)
-    final_path = unique_path(req.output_dir, base_name, suffix)
+    on_progress(phase="finalize", stage=f"Writing {out_suffix.lstrip('.').upper()}", progress=0.98)
+    final_path = unique_path(req.output_dir, base_name, out_suffix)
     shutil.move(str(media_path), str(final_path))
 
     if req.keep_transcript and transcript:
@@ -354,6 +383,30 @@ def _download(
 ) -> dict:
     import yt_dlp
 
+    sleep_interval = max(0.0, float(req.sleep_interval or 0))
+    if req.is_video:
+        height = int(req.video_quality or 0)
+        limit = f"[height<={height}]" if height else ""
+        selector = (
+            f"bv*{limit}[ext=mp4]+ba[ext=m4a]/b{limit}[ext=mp4]/"
+            f"bv*{limit}+ba/b{limit}/b"
+        )
+        postprocessors: list[dict] = []
+        finish_stage = "Merging MP4 with FFmpeg"
+    else:
+        codec = audio_codec(req.bitrate)
+        selector = "bestaudio/best"
+        if codec == "copy":
+            # Original quality: keep the bytes the site serves, container and all.
+            postprocessors = []
+            finish_stage = "Saving the original audio stream"
+        else:
+            extract = {"key": "FFmpegExtractAudio", "preferredcodec": codec}
+            if codec == "mp3":  # FLAC and WAV are lossless, so they take no bitrate
+                extract["preferredquality"] = str(int(req.bitrate))
+            postprocessors = [extract]
+            finish_stage = f"Encoding {codec.upper()} with FFmpeg"
+
     def hook(status: dict) -> None:
         # Raising from the hook aborts the transfer cleanly and keeps the .part file,
         # so resuming continues where it stopped instead of starting over.
@@ -379,32 +432,13 @@ def _download(
             size = int(status.get("downloaded_bytes") or 0)
             on_progress(
                 phase="convert",
-                stage="Merging MP4 with FFmpeg" if req.is_video else "Extracting MP3 with FFmpeg",
+                stage=finish_stage,
                 progress=0.9,
                 downloaded=size,
                 total=size,
                 speed=0,
                 eta=None,
             )
-
-    sleep_interval = max(0.0, float(req.sleep_interval or 0))
-    if req.is_video:
-        height = int(req.video_quality or 0)
-        limit = f"[height<={height}]" if height else ""
-        selector = (
-            f"bv*{limit}[ext=mp4]+ba[ext=m4a]/b{limit}[ext=mp4]/"
-            f"bv*{limit}+ba/b{limit}/b"
-        )
-        postprocessors: list[dict] = []
-    else:
-        selector = "bestaudio/best"
-        postprocessors = [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": str(int(req.bitrate)),
-            }
-        ]
     options = {
         "format": selector,
         "merge_output_format": "mp4",

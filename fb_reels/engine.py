@@ -46,7 +46,7 @@ STATUS_LABELS = {
 
 
 def _history_quality(format: str, bitrate: int, video_quality: int) -> int:
-    """History rows store the MP3 bitrate, or the MP4 height, as the quality key."""
+    """History rows store the audio quality key, or the MP4 height, as the quality key."""
     return int(video_quality if format == "mp4" else bitrate)
 
 
@@ -84,6 +84,7 @@ class Job:
     error: str = ""
     attempts: int = 0
     added_at: float = field(default_factory=time.time)
+    started_at: float | None = None
     finished_at: float | None = None
     pause_flag: threading.Event = field(default_factory=threading.Event, repr=False)
     cancel_flag: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -114,6 +115,7 @@ class Job:
             "error": self.error,
             "attempts": self.attempts,
             "added_at": self.added_at,
+            "started_at": self.started_at,
             "finished_at": self.finished_at,
         }
 
@@ -182,7 +184,8 @@ class DownloadEngine:
         video_quality: int | None = None,
         skip_known: bool = True,
     ) -> dict[str, int]:
-        bitrate = int(bitrate or self._settings.bitrate)
+        # An explicit 0 is the original quality, so only None falls back to the setting.
+        bitrate = int(self._settings.bitrate if bitrate is None else bitrate)
         fmt = str(format or getattr(self._settings, "format", "mp3"))
         quality = int(video_quality or getattr(self._settings, "video_quality", 720))
         wanted = _history_quality(fmt, bitrate, quality)
@@ -293,6 +296,7 @@ class DownloadEngine:
             job.eta = None
             job.stage = "Queued for retry"
             job.status = "queued"
+            job.started_at = None
             job.finished_at = None
             self._cond.notify_all()
         self.log(f"Retry queued for Reel {job.reel_id}.", "info")
@@ -403,6 +407,7 @@ class DownloadEngine:
                             job.stage = "Preparing"
                             job.error = ""
                             job.attempts += 1
+                            job.started_at = time.time()
                             job.finished_at = None
                             return job
                 self._cond.wait(timeout=0.6)
@@ -554,7 +559,7 @@ class DownloadEngine:
             self.log(f"Could not record the failure in history: {exc}", "warning")
         # Nothing will resume a failed job on its own, so its half-downloaded fragments are
         # dead weight in data/work; a retry starts from freshly resolved links anyway.
-        suffix = ".mp4" if job.format == "mp4" else ".mp3"
+        suffix = ".mp4" if job.format == "mp4" else config.audio_suffix(job.bitrate)
         removed = clear_partials(config.WORK_DIR / job.reel_id, suffix)
         if removed:
             self.log(f"Removed {removed} leftover partial file(s) for Reel {job.reel_id}.", "debug")

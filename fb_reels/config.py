@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 APP_NAME = "Universal Web Media Extractor"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.5.0"
 
 def _app_root() -> Path:
     """Folder that holds ``data``, ``vendor`` and the bundled tools.
@@ -45,7 +45,13 @@ elif PORTABLE:
     # browsers Playwright installed on this machine (or at the folder that is checked below).
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(LIBRARY_BROWSERS))
 
+# Audio quality. MP3 stops at 320 kbps, so the tiers above it are lossless containers, and
+# "original" keeps the stream the site serves instead of re-encoding it at all.
 BITRATES = (128, 192, 256, 320)
+FLAC_QUALITY = 1000  # history key for a lossless FLAC encode (roughly 700-1100 kbps)
+WAV_QUALITY = 1411  # 16-bit/44.1 kHz stereo PCM, the bitrate every WAV file has
+ORIGINAL_QUALITY = 0  # no re-encode: the downloaded stream is saved as it came
+AUDIO_QUALITIES = (*BITRATES, FLAC_QUALITY, WAV_QUALITY, ORIGINAL_QUALITY)
 FORMATS = ("mp3", "mp4")
 FORMAT_LABELS = {"mp3": "MP3 (audio)", "mp4": "MP4 (video)"}
 VIDEO_QUALITIES = (360, 480, 720, 1080, 0)  # 0 = best stream the site serves
@@ -81,7 +87,7 @@ class Settings:
 
     def normalized(self) -> "Settings":
         s = Settings(**asdict(self))
-        s.bitrate = int(s.bitrate) if int(s.bitrate) in BITRATES else 320
+        s.bitrate = int(s.bitrate) if int(s.bitrate) in AUDIO_QUALITIES else 320
         s.format = s.format if s.format in FORMATS else "mp3"
         s.video_quality = (
             int(s.video_quality) if int(s.video_quality) in VIDEO_QUALITIES else 720
@@ -110,11 +116,53 @@ def quality_label(height: int) -> str:
     return "Best available" if not int(height or 0) else f"{int(height)}p"
 
 
+def audio_codec(bitrate: int) -> str:
+    """Encoder for an audio quality: ``mp3``, ``flac``, ``wav`` or ``copy`` (no re-encode)."""
+    value = int(bitrate or 0)
+    if value == ORIGINAL_QUALITY:
+        return "copy"
+    if value == FLAC_QUALITY:
+        return "flac"
+    if value == WAV_QUALITY:
+        return "wav"
+    return "mp3"
+
+
+def audio_suffix(bitrate: int) -> str | None:
+    """Extension of an audio quality's output file, or None to keep the site's container."""
+    return {"mp3": ".mp3", "flac": ".flac", "wav": ".wav"}.get(audio_codec(bitrate))
+
+
+def bitrate_label(bitrate: int) -> str:
+    """Sidebar label for one audio quality option."""
+    value = int(bitrate or 0)
+    if value == ORIGINAL_QUALITY:
+        return "Original (no re-encode)"
+    if value == FLAC_QUALITY:
+        return "FLAC (lossless)"
+    if value == WAV_QUALITY:
+        return "WAV (uncompressed)"
+    return f"MP3 · {value} kbps"
+
+
 def quality_summary(fmt: str, bitrate: int, video_quality: int) -> str:
-    """Human label for the chosen output quality ("320 kbps" or "720p")."""
+    """Human label for the chosen output quality ("320 kbps", "FLAC (lossless)", "720p")."""
     if fmt == "mp4":
         return quality_label(video_quality)
-    return f"{int(bitrate)} kbps"
+    value = int(bitrate or 0)
+    if value == ORIGINAL_QUALITY:
+        return "Original quality"
+    if value == FLAC_QUALITY:
+        return "FLAC (lossless)"
+    if value == WAV_QUALITY:
+        return "WAV (uncompressed)"
+    return f"{value} kbps"
+
+
+def audio_format_name(bitrate: int) -> str:
+    """Format column label for an audio row: MP3, FLAC, WAV or ORIGINAL."""
+    codec = audio_codec(bitrate)
+    return "ORIGINAL" if codec == "copy" else codec.upper()
 
 
 def ensure_dirs() -> None:
