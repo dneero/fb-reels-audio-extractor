@@ -21,8 +21,8 @@ required.
 
 | Build | Download | Size | Use it when |
 | --- | --- | --- | --- |
-| **Portable (slim)** | [UniversalWebMediaExtractor-1.6.0-portable-slim-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.6.0-portable-slim-win64.zip) | ~170 MB | Your PC has **Microsoft Edge** (every Windows 11 machine) or Google Chrome — discovery borrows that browser |
-| **Portable with Chromium** | [UniversalWebMediaExtractor-1.6.0-portable-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.6.0-portable-win64.zip) | ~490 MB | No Edge or Chrome installed, or you want discovery to use its own bundled browser |
+| **Portable (slim)** | [UniversalWebMediaExtractor-1.6.0-portable-slim-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.6.0-portable-slim-win64.zip) | ~180 MB | Your PC has **Microsoft Edge** (every Windows 11 machine) or Google Chrome — discovery borrows that browser |
+| **Portable with Chromium** | [UniversalWebMediaExtractor-1.6.0-portable-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.6.0-portable-win64.zip) | ~520 MB | No Edge or Chrome installed, or you want discovery to use its own bundled browser |
 
 Windows SmartScreen may warn about the unsigned exe on first launch: choose **More info →
 Run anyway**. Settings, history and logs stay in `data\` beside the exe, so the folder can be
