@@ -16,12 +16,14 @@ old slug, so imports and history paths must not be renamed casually.
 ## Project structure
 
 ```
-app.py                      Streamlit UI: sidebar + 4 tabs (Discover, Downloads, History, Settings)
+app.py                      Streamlit UI: sidebar + Material tab bar (only the selected panel renders)
+.streamlit/config.toml      Material 3 palette, radii and fonts; also copied by the portable build
 portable_launcher.py        Entry point of the frozen portable build (starts Streamlit in-process)
 fb_reels/config.py          Settings dataclass, paths, FFmpeg/Chromium/Whisper discovery
 fb_reels/platforms.py       Platform registry: detection, id parsing, single/collection targets
 fb_reels/scraper.py         Playwright discovery for Facebook, YouTube and Instagram, login-gate detection
 fb_reels/downloader.py      yt-dlp download, MP3/FLAC/WAV extraction / MP4 merge, pause/cancel hooks
+fb_reels/chapters.py        Chapter spans, and lossless per-chapter FFmpeg splitting
 fb_reels/engine.py          Worker-thread queue: concurrency, pause/resume/retry, live state
 fb_reels/db.py              SQLite history and CSV export
 fb_reels/naming.py          File naming from captions and transcripts
@@ -121,6 +123,8 @@ message that the UI displays. Scope is limited to public content a signed-out vi
   FFmpeg encoder and output extension, and the downloader branches on `DownloadRequest.is_video`.
   Keep audio and MP4 downloads separate in history.
 - Platform-specific URL knowledge belongs in `fb_reels/platforms.py`, not in the UI or utils.
+  The Discover URL field uses `platforms.url_mode()` to preselect the platform and
+  single/collection mode; the selectors keep working as manual overrides.
 - `.bat` files must stay CRLF (`.gitattributes` enforces it) and self-locate with `cd /d "%~dp0"`.
 - The version lives in `fb_reels/config.py` (`APP_VERSION`), `pyproject.toml` and `CHANGELOG.md`.
   Bump all three for a release and tag it `vX.Y.Z`.

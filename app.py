@@ -15,18 +15,21 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from fb_reels import chapters
 from fb_reels import config as cfg
 from fb_reels import transcriber
 from fb_reels.db import HistoryDB, export_csv
 from fb_reels.engine import ACTIVE_STATUSES, DownloadEngine
 from fb_reels.naming import clean_text
 from fb_reels.platforms import (
+    MODE_SINGLE,
     PLATFORM_LABELS,
     collection_targets,
     item_key,
     platform_for,
     platform_from_label,
     single_item,
+    url_mode,
 )
 from fb_reels.utils import (
     human_bytes,
@@ -37,12 +40,137 @@ from fb_reels.utils import (
     write_log,
 )
 
+# Material Design 3. ``.streamlit/config.toml`` supplies the palette (primary, surfaces, text);
+# this styles what a palette cannot reach: typography, the tab bar, cards, buttons and the footer.
+_MATERIAL_CSS = """
+<style>
+:root {
+    --md-primary: #6750A4;
+    --md-primary-container: #EADDFF;
+    --md-surface: #FEF7FF;
+    --md-surface-container: #F3EDF7;
+    --md-surface-tint: #F3EFFF;
+    --md-on-surface: #1D1B20;
+    --md-on-surface-variant: #49454F;
+    --md-outline: #79747E;
+    --md-outline-variant: #CAC4D0;
+}
+html, body, .stApp, [data-testid="stSidebar"], button, input, textarea,
+[data-baseweb="select"], [data-baseweb="input"] {
+    font-family: "Roboto", "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+[data-testid="stAppViewContainer"] { background: var(--md-surface); }
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stDecoration"] { display: none; }
+/* Streamlit gives headings their own font, which the theme's body font cannot replace. */
+/* Material icon spans keep their own glyph font, so they are excluded from the heading font. */
+h1, h2, h3, h4, h5, h6,
+[data-testid^="stHeading"] *:not([data-testid="stIconMaterial"]):not(span[role="img"]) {
+    font-family: "Roboto", "Segoe UI Variable Display", "Segoe UI", Arial, sans-serif !important;
+    font-weight: 500 !important;
+    color: var(--md-on-surface);
+    letter-spacing: -0.01em;
+}
+h1 { font-size: 2rem !important; }
+h2 { font-size: 1.35rem !important; }
+h3 { font-size: 1.15rem !important; }
+h4 { font-size: 1.05rem !important; letter-spacing: 0.01em; }
+p, li, label { color: var(--md-on-surface-variant); }
+button p, button span { color: inherit; }
+a { color: var(--md-primary); }
+[data-testid="stSidebar"] {
+    background: var(--md-surface-container);
+    border-right: 1px solid var(--md-outline-variant);
+}
+[data-testid="stSidebar"] hr { border-color: var(--md-outline-variant); }
+/* M3 buttons: filled primary, outlined secondary, text tertiary */
+button[kind="primary"], [data-testid="stBaseButton-primary"] {
+    background: var(--md-primary); color: #fff; border: none; border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .12); font-weight: 500; letter-spacing: .01em;
+}
+button[kind="secondary"], [data-testid="stBaseButton-secondary"] {
+    background: transparent; color: var(--md-primary);
+    border: 1px solid var(--md-outline); border-radius: 10px; font-weight: 500;
+}
+button[kind="secondary"]:hover:not(:disabled) {
+    background: rgba(103, 80, 164, .08); border-color: var(--md-primary);
+}
+button[kind="tertiary"], [data-testid="stBaseButton-tertiary"] {
+    background: transparent; border: none; color: var(--md-primary);
+    border-radius: 10px; font-weight: 500;
+}
+/* Main tab bar: Material tabs, with the open one filled */
+.st-key-main_tabs { border-bottom: 1px solid var(--md-outline-variant); margin-bottom: 0; }
+/* The open tab's content sits on its own light tonal panel, flush under the tab bar. */
+.st-key-tab_panel {
+    background: var(--md-surface-tint, #F1F1F1);
+    border-radius: 0 0 18px 18px; padding: 1.15rem 1.25rem .4rem;
+}
+.st-key-main_tabs [data-testid="stHorizontalBlock"] { gap: .25rem; }
+.st-key-main_tabs button {
+    background: transparent !important; border: none !important; box-shadow: none !important;
+    border-radius: 10px 10px 0 0 !important; padding: .65rem .9rem !important; min-height: 0 !important;
+}
+.st-key-main_tabs button p { font-size: .95rem; font-weight: 500; letter-spacing: .015em; }
+/* Selected tab: a filled pill, so the open tab is obvious at a glance. */
+.st-key-main_tabs button[kind="primary"],
+.st-key-main_tabs button[kind="primary"]:hover,
+.st-key-main_tabs button[kind="primary"]:focus:not(:active) {
+    background: var(--md-primary) !important;
+    color: #fff !important;
+    /* Rounded at the top only, so the tab sits flush on the divider like a file tab. */
+    border-radius: 10px 10px 0 0 !important;
+    box-shadow: 0 1px 3px rgba(29, 27, 32, .24) !important;
+}
+.st-key-main_tabs button[kind="primary"]:hover { background: #7a63b8 !important; }
+.st-key-main_tabs button[kind="primary"] p,
+.st-key-main_tabs button[kind="primary"] * { color: #fff !important; }
+.st-key-main_tabs button[kind="tertiary"] { color: var(--md-on-surface-variant) !important; }
+.st-key-main_tabs button[kind="tertiary"]:hover {
+    background: rgba(103, 80, 164, .08) !important; color: var(--md-on-surface) !important;
+}
+/* Cards, metrics, inputs, progress, notices, dialogs */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    border-radius: 20px; border: 1px solid var(--md-outline-variant);
+    background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+}
+[data-testid="stMetric"] {
+    /* White, so the cards still read as raised on the tinted tab panel. */
+    background: #fff; border-radius: 16px; padding: .65rem .85rem;
+    box-shadow: 0 1px 2px rgba(29, 27, 32, .06);
+}
+/* Streamlit keeps checkbox and radio labels on one line and ellipsises them; in a narrow
+   column that hides the end of a label, so let them wrap instead. */
+[data-testid="stCheckbox"] label p, [data-testid="stRadio"] label p,
+[data-testid="stToggle"] label p {
+    white-space: normal; overflow: visible; text-overflow: clip;
+}
+[data-testid="stMetricValue"] {
+    font-size: 1.3rem; font-weight: 500; line-height: 1.25; color: var(--md-on-surface);
+}
+/* Streamlit ellipsises metric values; a wrapped value reads better in a narrow card. */
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] * {
+    white-space: normal; overflow: visible; text-overflow: clip;
+}
+[data-testid="stMetricLabel"] p { color: var(--md-on-surface-variant); font-size: .8rem; }
+[data-baseweb="input"], [data-baseweb="textarea"] { border-radius: 12px; }
+[data-baseweb="select"] > div { border-radius: 12px; }
+[data-testid="stProgress"] > div > div > div { background: var(--md-primary); }
+[data-testid="stAlert"] { border-radius: 16px; }
+div[role="dialog"] { border-radius: 28px; }
+.app-footer {
+    text-align: center; color: var(--md-on-surface-variant); font-size: .8rem; padding: .4rem 0 1rem;
+}
+</style>
+"""
+
 st.set_page_config(
     page_title=cfg.APP_NAME,
     page_icon="🎵",
     layout="wide",
     initial_sidebar_state="expanded",
 )
+st.markdown(_MATERIAL_CSS, unsafe_allow_html=True)
 cfg.ensure_dirs()
 
 # --------------------------------------------------------------------------- resources
@@ -189,7 +317,7 @@ def folder_picker() -> None:
     # never come back on its own - only the Browse button opens it again.
 
     st.caption(f"`{current}`")
-    if st.button("⬆ Up", disabled=current.parent == current):
+    if st.button(":material/arrow_upward: Up", disabled=current.parent == current):
         ss["picker_dir"] = str(current.parent)
         st.rerun(scope="fragment")
 
@@ -253,15 +381,15 @@ def _run_command(args: list[str], timeout: int = 1200) -> tuple[bool, str]:
 
 def render_sidebar(settings: cfg.Settings) -> None:
     with st.sidebar:
-        st.markdown(f"## 🎵 {cfg.APP_NAME}")
+        st.markdown(f"## :material/music_note: {cfg.APP_NAME}")
         st.caption("Public videos → MP3, FLAC or WAV audio, or MP4 video, entirely on this PC.")
         st.divider()
         st.text_input("Output folder", key="set_output_dir")
         cols = st.columns(2)
-        if cols[0].button("Browse…"):
+        if cols[0].button(":material/folder_open: Browse…"):
             st.session_state["picker_dir"] = str(st.session_state.get("set_output_dir") or "")
             folder_picker()
-        if cols[1].button("Open folder"):
+        if cols[1].button(":material/folder_open: Open folder"):
             open_in_explorer(st.session_state["set_output_dir"])
         st.selectbox(
             "Format",
@@ -295,8 +423,8 @@ def render_sidebar(settings: cfg.Settings) -> None:
         )
         st.divider()
         ffmpeg = cfg.find_ffmpeg()
-        st.caption(("✅ FFmpeg ready" if ffmpeg else "❌ FFmpeg missing — run install.bat"))
-        if st.button("Open data folder"):
+        st.caption((":material/check_circle: FFmpeg ready" if ffmpeg else ":material/error: FFmpeg missing — run install.bat"))
+        if st.button(":material/folder_open: Open data folder"):
             open_in_explorer(cfg.DATA_DIR)
         st.caption(f"v{cfg.APP_VERSION} · local only · no cloud APIs")
 
@@ -337,6 +465,22 @@ def _finish_scan(scan: ScanRun) -> None:
     st.rerun()
 
 
+def _sync_from_url() -> None:
+    """Fill Platform and What to fetch from the pasted link.
+
+    Runs only when the URL itself changes, so both selectors stay manual overrides: a choice
+    made after pasting is kept until a different link is typed.
+    """
+    guess = url_mode(st.session_state.get("scan_url", ""))
+    if guess is None:
+        return
+    key, mode = guess
+    st.session_state["discover_platform"] = platform_for(key).label
+    st.session_state["discover_mode"] = (
+        "Single URL" if mode == MODE_SINGLE else "Whole page / channel"
+    )
+
+
 def render_discover(engine: DownloadEngine, db: HistoryDB, settings: cfg.Settings) -> None:
     ss = st.session_state
     st.markdown("#### Discover content")
@@ -365,8 +509,9 @@ def render_discover(engine: DownloadEngine, db: HistoryDB, settings: cfg.Setting
         placeholder=platform.single_placeholder if single else platform.collection_placeholder,
         disabled=scanning,
         help=platform.single_help if single else platform.collection_help,
+        on_change=_sync_from_url,
     )
-    if button_col.button("➕ Add URL" if single else "🔍 Scan", type="primary", disabled=scanning):
+    if button_col.button(":material/add_link: Add URL" if single else ":material/search: Scan", type="primary", disabled=scanning):
         if single:
             try:
                 item = single_item(platform.key, url)
@@ -392,6 +537,20 @@ def render_discover(engine: DownloadEngine, db: HistoryDB, settings: cfg.Setting
                 ss["scan_notes"] = []
                 ss["editor_version"] = ss.get("editor_version", 0) + 1
         st.rerun()
+
+    guess = url_mode(url) if url else None
+    if guess is not None:
+        detected = platform_for(guess[0])
+        kind = "single URL" if guess[1] == MODE_SINGLE else f"{detected.collection_noun} URL to scan"
+        st.caption(
+            f":material/auto_awesome: Detected from the link: {detected.label} · {kind}. "
+            "Change Platform or What to fetch to override."
+        )
+    elif url:
+        st.caption(
+            ":material/warning: That is not a Facebook, YouTube or Instagram link, so Platform and "
+            "What to fetch were left unchanged. Check the URL, or change them above."
+        )
 
     if single:
         st.caption(platform.single_help + " No browser is opened for a single URL.")
@@ -420,12 +579,14 @@ _QUEUE_BUTTON_CSS = """
 <style>
 .st-key-add_to_queue button:not(:disabled) {
     background-color: #1e8e3e;
-    border: 1px solid #1e8e3e;
+    border: none;
     color: #ffffff;
     font-size: 1.05rem;
     font-weight: 600;
     min-height: 3.1rem;
     padding: 0.65rem 1.1rem;
+    border-radius: 10px;
+    box-shadow: 0 2px 6px rgba(30, 142, 62, 0.35);
 }
 .st-key-add_to_queue button:not(:disabled):hover {
     background-color: #17702f;
@@ -513,7 +674,7 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
         ss["editor_version"] = ss.get("editor_version", 0) + 1
         st.rerun()
     if action_col.button(
-        f"⬇ Add {len(selected)} selected to queue",
+        f":material/download: Add {len(selected)} selected to queue",
         key="add_to_queue",
         type="primary",
         width="stretch",
@@ -543,7 +704,7 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
         st.rerun()
 
     for note in ss.get("scan_notes") or []:
-        st.caption(f"ℹ️ {note}")
+        st.caption(f":material/info: {note}")
     st.caption(
         "Only download content you have the right to use. Respect Facebook's, YouTube's and "
         "Instagram's terms and applicable copyright law."
@@ -633,6 +794,8 @@ def _render_job(engine: DownloadEngine, job: dict) -> None:
             title = clean_text(job["caption"])[:120] or f"{platform_label} {job['reel_id']}"
             st.markdown(f"**{title}**")
             details = [job["status_label"], platform_label, _format_summary(job)]
+            if job.get("chapter_files"):
+                details.append(f"{job['chapter_files']} chapter files")
             if job["duration"]:
                 details.append(human_duration(job["duration"]))
             if job["status"] in ACTIVE_STATUSES:
@@ -651,8 +814,38 @@ def _render_job(engine: DownloadEngine, job: dict) -> None:
                 min(max(float(job["progress"]), 0.0), 1.0),
                 text=f"{job['stage']} — {job['progress'] * 100:.0f}%",
             )
+            if job["status"] == "awaiting_choice":
+                spans = job.get("chapters") or []
+                st.markdown(
+                    f"**This audio has {len(spans)} chapters.** Keep it as one file, or save one "
+                    "file per chapter?"
+                )
+                titles = [clean_text(str(span.get("title") or "")) for span in spans[:4]]
+                titles = [title for title in titles if title]
+                if titles:
+                    st.caption(
+                        " · ".join(
+                            f"{index}. {title[:48]}" for index, title in enumerate(titles, start=1)
+                        )
+                    )
+                choice_columns = st.columns([1.1, 1.3, 1.6])
+                choice_columns[0].button(
+                    ":material/audio_file: One file",
+                    key=f"chapter_one_{job['job_id']}",
+                    on_click=engine.choose_chapters,
+                    args=(job["job_id"], chapters.CHOICE_SINGLE),
+                    help="Keep the whole item as a single audio file.",
+                )
+                choice_columns[1].button(
+                    f":material/content_cut: {len(spans)} chapter files",
+                    key=f"chapter_split_{job['job_id']}",
+                    on_click=engine.choose_chapters,
+                    args=(job["job_id"], chapters.CHOICE_SPLIT),
+                    help="Cut one file per chapter from the audio already downloaded, without "
+                    "re-encoding it.",
+                )
             if job["error"]:
-                st.error(job["error"], icon="⚠️")
+                st.error(job["error"], icon=":material/warning:")
             elif job["status"] == "done" and job["file_path"]:
                 st.caption(f"Saved: {job['file_path']}")
             if job["status"] == "done":
@@ -668,18 +861,79 @@ def _render_job(engine: DownloadEngine, job: dict) -> None:
                 target.button(label, key=key, on_click=callback, args=(job["job_id"],), **kwargs)
 
             if job["status"] in {"queued", "preparing"}:
-                place("⏸ Pause", f"pause_{job['job_id']}", engine.pause_job)
+                place(":material/pause: Pause", f"pause_{job['job_id']}", engine.pause_job)
             elif job["status"] in ACTIVE_STATUSES:
-                place("⏸ Pause", f"pause_{job['job_id']}", engine.pause_job)
+                place(":material/pause: Pause", f"pause_{job['job_id']}", engine.pause_job)
             elif job["status"] == "paused":
-                place("▶ Resume", f"resume_{job['job_id']}", engine.resume_job)
+                place(":material/play_arrow: Resume", f"resume_{job['job_id']}", engine.resume_job)
             if job["status"] in {"failed", "canceled"}:
-                place("↻ Retry", f"retry_{job['job_id']}", engine.retry_job)
+                place(":material/refresh: Retry", f"retry_{job['job_id']}", engine.retry_job)
             if job["status"] not in {"done", "canceled", "failed"}:
-                place("✕ Cancel", f"cancel_{job['job_id']}", engine.cancel_job)
+                place(":material/close: Cancel", f"cancel_{job['job_id']}", engine.cancel_job)
             if job["status"] == "done" and job["file_path"]:
-                if row[slot % 2].button("📂 Folder", key=f"open_{job['job_id']}"):
+                if row[slot % 2].button(":material/folder_open: Folder", key=f"open_{job['job_id']}"):
                     open_in_explorer(Path(job["file_path"]).parent)
+
+
+# The chapter question pops up once per waiting job; the job's card keeps the same two buttons
+# for anyone who dismisses the popup without answering.
+CHAPTER_PROMPT_KEY = "chapter_prompt_job"
+
+
+@st.dialog("Chapters found", width="large")
+def chapter_choice_dialog(engine: DownloadEngine, job: dict) -> None:
+    """Modal chapter question, so it is noticed from any tab."""
+    spans = job.get("chapters") or []
+    platform_label = platform_for(str(job.get("platform") or "facebook")).label
+    name = clean_text(job.get("caption") or "")[:110] or f"{platform_label} {job['reel_id']}"
+    st.markdown(f"**{name}**")
+    st.caption(
+        f"{len(spans)} chapters · {platform_label} · {_format_summary(job)} · the audio is already "
+        "downloaded, so this only decides how it is saved."
+    )
+    with st.container(height=220, border=False):
+        for index, span in enumerate(spans, start=1):
+            title = clean_text(str(span.get("title") or "")) or f"Chapter {index}"
+            start = float(span.get("start") or 0.0)
+            st.caption(f"{index:02d} · {human_duration(start) if start else '0:00'} · {title}")
+    choice_columns = st.columns(2)
+    if choice_columns[0].button(":material/audio_file: Keep one file", width="stretch"):
+        engine.choose_chapters(job["job_id"], chapters.CHOICE_SINGLE)
+        st.rerun()
+    if choice_columns[1].button(
+        f":material/content_cut: Split into {len(spans)} files", width="stretch", type="primary"
+    ):
+        engine.choose_chapters(job["job_id"], chapters.CHOICE_SPLIT)
+        st.rerun()
+    if st.button("Decide later", width="stretch"):
+        st.rerun()
+
+
+def _maybe_ask_chapters(engine: DownloadEngine) -> None:
+    """Pop the chapter question once per waiting job.
+
+    Remembering the job last asked about is enough for the two-second refresh: the popup is
+    never reopened (answered or dismissed), and anything that starts waiting afterwards gets
+    its own popup.
+    """
+    job = next(
+        (job for job in engine.snapshot()["jobs"] if job["status"] == "awaiting_choice"), None
+    )
+    if job is None:
+        st.session_state.pop(CHAPTER_PROMPT_KEY, None)
+    elif st.session_state.get(CHAPTER_PROMPT_KEY) != job["job_id"]:
+        st.session_state[CHAPTER_PROMPT_KEY] = job["job_id"]
+        chapter_choice_dialog(engine, job)
+
+
+@st.fragment(run_every=2.0)
+def chapter_watch(engine: DownloadEngine) -> None:
+    """Ask the chapter question whichever tab is open.
+
+    The Downloads panel only renders while its tab is selected, so this tiny watcher lives
+    outside the tab bar and keeps the popup working from Discover, History and Settings too.
+    """
+    _maybe_ask_chapters(engine)
 
 
 @st.fragment(run_every=2.0)
@@ -695,24 +949,31 @@ def render_downloads(engine: DownloadEngine, db: HistoryDB) -> None:
     metrics[4].metric("Speed", human_speed(snapshot["speed"]))
 
     controls = st.columns(5)
-    if controls[0].button("⏸ Pause all", disabled=snapshot["pause_all"] or not snapshot["total"]):
+    if controls[0].button(":material/pause: Pause all", disabled=snapshot["pause_all"] or not snapshot["total"]):
         engine.pause_all()
         st.rerun(scope="fragment")
-    if controls[1].button("▶ Resume all", disabled=not snapshot["pause_all"] and snapshot["paused"] == 0):
+    if controls[1].button(":material/play_arrow: Resume all", disabled=not snapshot["pause_all"] and snapshot["paused"] == 0):
         engine.resume_all()
         st.rerun(scope="fragment")
-    if controls[2].button("↻ Retry failed", disabled=snapshot["failed"] == 0):
+    if controls[2].button(":material/refresh: Retry failed", disabled=snapshot["failed"] == 0):
         count = engine.retry_failed()
-        st.toast(f"{count} failed job(s) queued for retry.", icon="↻")
+        st.toast(f"{count} failed job(s) queued for retry.", icon=":material/refresh:")
         st.rerun(scope="fragment")
-    if controls[3].button("🧹 Clear finished", disabled=snapshot["done"] + snapshot["counts"].get("canceled", 0) == 0):
+    if controls[3].button(":material/clear_all: Clear finished", disabled=snapshot["done"] + snapshot["counts"].get("canceled", 0) == 0):
         engine.clear_finished()
         st.rerun(scope="fragment")
-    if controls[4].button("📂 Open output folder"):
+    if controls[4].button(":material/folder_open: Open folder"):
         open_in_explorer(cfg.load_settings().output_path())
 
     if snapshot["pause_all"]:
         st.warning("All downloads are paused. Press Resume all to continue where each Reel stopped.")
+
+    awaiting = int(snapshot["counts"].get("awaiting_choice", 0))
+    if awaiting:
+        st.info(
+            f"{awaiting} download(s) have chapters. Choose one file or one file per chapter below.",
+            icon=":material/format_list_numbered:",
+        )
 
     jobs = snapshot["jobs"]
     if not jobs:
@@ -750,7 +1011,7 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
         "Filter by status", ["all", "done", "failed"], format_func=lambda v: v.title(), key="history_status"
     )
     search = filters[1].text_input("Search captions, authors, transcripts", key="history_search")
-    if filters[2].button("📂 Output folder"):
+    if filters[2].button(":material/folder_open: Folder"):
         open_in_explorer(settings.output_path())
 
     rows = db.rows(limit=2000, status=status, search=search or None)
@@ -791,7 +1052,7 @@ def render_history(db: HistoryDB, settings: cfg.Settings) -> None:
 
     export_cols = st.columns([1, 3])
     export_cols[0].download_button(
-        "⬇ Export CSV",
+        ":material/download: Export CSV",
         data=export_csv(rows).encode("utf-8-sig"),
         file_name=f"web-media-{datetime.now():%Y%m%d-%H%M}.csv",
         mime="text/csv",
@@ -819,12 +1080,6 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
     with left:
         st.slider("Parallel downloads", min_value=1, max_value=4, step=1, key="set_concurrency")
         st.slider("Maximum scroll steps while scanning", min_value=5, max_value=200, step=5, key="set_max_scrolls")
-        st.checkbox(
-            "Run the browser hidden (headless)",
-            key="set_headless",
-            help="Facebook serves a much smaller grid to a headless browser (about 10 Reels with no "
-            "scrolling), so keep this off unless you only need a quick sample.",
-        )
     with right:
         st.number_input(
             "Seconds between downloads (rate limiting)",
@@ -843,6 +1098,14 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
             key="set_scroll_delay",
         )
         st.caption(f"Output directory: `{settings.output_dir}`")
+
+    # Full width: in half a column the label plus its help icon does not fit on one line.
+    st.checkbox(
+        "Run the browser hidden (headless)",
+        key="set_headless",
+        help="Facebook serves a much smaller grid to a headless browser (about 10 Reels with no "
+        "scrolling), so keep this off unless you only need a quick sample.",
+    )
 
     st.divider()
     st.markdown("#### Optional local Whisper transcription")
@@ -871,48 +1134,54 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
     st.divider()
     st.markdown("#### Diagnostics")
     ffmpeg = cfg.find_ffmpeg()
-    diag = st.columns(4)
-    diag[0].markdown("**FFmpeg**  \n" + (f"✅ `{cfg.ffmpeg_version() or ffmpeg}`" if ffmpeg else "❌ not found"))
+    diag = st.columns([1.3, 1.1, 1.1, 1.2])
+    # The full banner ("ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright …") wraps
+    # into a column of code chips; the version token is what people check.
+    banner = cfg.ffmpeg_version() or ""
+    version = banner.split(" ")[2] if banner.startswith("ffmpeg version ") else banner
+    version = version.split("-")[0]
+    diag[0].markdown("**FFmpeg**  \n" + (f":material/check_circle: `{version}`" if ffmpeg else ":material/error: not found"))
     bundled_browser = cfg.playwright_browser_installed()
     system_browser = cfg.system_browser()
     if bundled_browser:
-        browser_cell = "✅ installed"
+        browser_cell = ":material/check_circle: installed"
     elif system_browser:
-        browser_cell = f"✅ {system_browser[1]}"
+        browser_cell = f":material/check_circle: {system_browser[1]}"
     else:
-        browser_cell = "❌ run the installer below"
+        browser_cell = ":material/error: run the installer below"
     diag[1].markdown("**Playwright Chromium**  \n" + browser_cell)
     diag[2].markdown(
         "**Local Whisper**  \n"
-        + ("✅ faster-whisper installed" if transcriber.is_available() else "⚠️ optional, not installed")
+        + (":material/check_circle: faster-whisper installed" if transcriber.is_available() else ":material/warning: optional, not installed")
     )
     installed_ytdlp = cfg.ytdlp_version()
     latest_ytdlp = latest_ytdlp_version()
     if not installed_ytdlp:
-        ytdlp_cell = "❌ not installed"
+        ytdlp_cell = ":material/error: not installed"
     else:
         behind = cfg.ytdlp_behind(installed_ytdlp, latest_ytdlp)
-        ytdlp_cell = f"{'⚠️' if behind else '✅'} installed `{installed_ytdlp}`"
+        ytdlp_cell = f"{':material/warning:' if behind else ':material/check_circle:'} installed `{installed_ytdlp}`"
         ytdlp_cell += f"  \nlatest `{latest_ytdlp}`" if latest_ytdlp else "  \nlatest unknown (offline)"
         if behind:
             ytdlp_cell += "  \nupdate available"
     diag[3].markdown("**yt-dlp**  \n" + ytdlp_cell)
     st.caption(f"Settings file: `{cfg.CONFIG_PATH}` · database: `{cfg.DB_PATH}`")
 
-    buttons = st.columns(4)
-    if buttons[0].button("🛠 Install / repair FFmpeg", disabled=cfg.PORTABLE):
+    # Two rows of two: four across were too narrow for "Install Playwright Chromium".
+    buttons = (st.columns(2), st.columns(2))
+    if buttons[0][0].button(":material/build: Install / repair FFmpeg", disabled=cfg.PORTABLE):
         with st.spinner("Downloading FFmpeg (about 120 MB)…"):
             ok, output = _run_command(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(cfg.ROOT / "scripts" / "install_ffmpeg.ps1")]
             )
         st.success("FFmpeg is ready.") if ok else st.error("FFmpeg installation failed.")
         st.code(output or "no output", language="text")
-    if buttons[1].button("🌐 Install Playwright Chromium", disabled=cfg.PORTABLE):
+    if buttons[0][1].button(":material/language: Install Playwright Chromium", disabled=cfg.PORTABLE):
         with st.spinner("Downloading Chromium…"):
             ok, output = _run_command([sys.executable, "-m", "playwright", "install", "chromium"])
         st.success("Chromium is ready.") if ok else st.error("Chromium installation failed.")
         st.code(output or "no output", language="text")
-    if buttons[2].button("🗣 Install optional Whisper", disabled=cfg.PORTABLE):
+    if buttons[1][0].button(":material/record_voice_over: Install optional Whisper", disabled=cfg.PORTABLE):
         with st.spinner("Installing faster-whisper…"):
             ok, output = _run_command(
                 [sys.executable, "-m", "pip", "install", "-r", str(cfg.ROOT / "requirements-whisper.txt")]
@@ -920,8 +1189,8 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
         st.success("Whisper is ready.") if ok else st.error("Whisper installation failed.")
         st.code(output or "no output", language="text")
 
-    if buttons[3].button(
-        "⬆️ Update yt-dlp",
+    if buttons[1][1].button(
+        ":material/upgrade: Update yt-dlp",
         help="yt-dlp ships new extractors constantly; a sudden 'could not read this link' or "
         "download failure is usually a stale yt-dlp rather than a broken app.",
         disabled=cfg.PORTABLE,
@@ -947,7 +1216,7 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
             )
             st.code(output or "no output", language="text")
 
-    if st.button("🧹 Clear temporary download data"):
+    if st.button(":material/delete_sweep: Clear temporary download data"):
         shutil.rmtree(cfg.WORK_DIR, ignore_errors=True)
         cfg.ensure_dirs()
         _flash("Temporary download data cleared. Partial files removed.", "success")
@@ -975,6 +1244,33 @@ def render_settings(engine: DownloadEngine, settings: cfg.Settings) -> None:
 
 # ------------------------------------------------------------------------------- main
 
+# Each entry is (session-state key, label). Only the selected panel is rendered, so the four
+# tabs cannot share widgets, run each other's code or leak state: unlike st.tabs, whose every
+# panel is built on every rerun, a tab here exists only while it is open.
+TAB_ITEMS = (
+    ("discover", "Discover"),
+    ("downloads", "Downloads"),
+    ("history", "History"),
+    ("settings", "Settings"),
+)
+
+
+def render_tab_bar() -> str:
+    """Material tab bar; returns the key of the tab to render."""
+    active = st.session_state.get("active_tab", TAB_ITEMS[0][0])
+    with st.container(key="main_tabs"):
+        columns = st.columns(len(TAB_ITEMS), gap="small")
+        for (key, label), column in zip(TAB_ITEMS, columns):
+            if column.button(
+                label,
+                key=f"tab_{key}",
+                type="primary" if key == active else "tertiary",
+                width="stretch",
+            ):
+                st.session_state["active_tab"] = active = key
+                st.rerun()
+    return active
+
 
 def main() -> None:
     # A folder picked in the dialog lands here first: the sidebar text field already exists in
@@ -982,10 +1278,10 @@ def main() -> None:
     pending_dir = st.session_state.pop("pending_output_dir", None)
     if pending_dir:
         st.session_state["set_output_dir"] = pending_dir
-    # "Add to queue" jumps to Downloads. The tabs widget already exists in this run, so its
-    # selection can only be changed before it is created again.
+    # "Add to queue" jumps to Downloads. The tab bar reads the selection when it renders, so
+    # this only has to be set before that.
     if st.session_state.pop("pending_tab", None):
-        st.session_state["main_tabs"] = "2 · Downloads"
+        st.session_state["active_tab"] = "downloads"
 
     disk_settings = cfg.load_settings()
     _seed_widget_defaults(disk_settings)
@@ -1001,7 +1297,7 @@ def main() -> None:
 
     render_sidebar(settings)
 
-    st.title(f"🎵 {cfg.APP_NAME}")
+    st.markdown(f"# :material/music_note: {cfg.APP_NAME}")
     st.caption(
         "Discover public Facebook Reels, YouTube videos or Instagram Reels - one URL or a whole "
         "page/channel/profile - and save them as MP3 audio or MP4 video. Everything runs locally "
@@ -1011,22 +1307,21 @@ def main() -> None:
     if not cfg.find_ffmpeg():
         st.warning("FFmpeg was not found. Run install.bat, or use Settings → Install / repair FFmpeg.")
 
-    tab_labels = ["1 · Discover", "2 · Downloads", "3 · History", "4 · Settings & Diagnostics"]
-    discover_tab, downloads_tab, history_tab, settings_tab = st.tabs(
-        tab_labels, default=tab_labels[0], key="main_tabs", on_change="rerun"
-    )
-    with discover_tab:
-        render_discover(engine, db, settings)
-    with downloads_tab:
-        render_downloads(engine, db)
-    with history_tab:
-        render_history(db, settings)
-    with settings_tab:
-        render_settings(engine, settings)
+    active_tab = render_tab_bar()
+    chapter_watch(engine)
+    with st.container(key="tab_panel"):
+        if active_tab == "downloads":
+            render_downloads(engine, db)
+        elif active_tab == "history":
+            render_history(db, settings)
+        elif active_tab == "settings":
+            render_settings(engine, settings)
+        else:
+            render_discover(engine, db, settings)
 
     st.divider()
     st.markdown(
-        "<div style='text-align:center; color:#8b8b8b; font-size:0.8rem; padding:0.4rem 0 1rem;'>"
+        "<div class='app-footer'>"
         f"© {datetime.now().year} {cfg.APP_NAME}. All rights reserved. · Powered by Meghdigital"
         "</div>",
         unsafe_allow_html=True,

@@ -72,6 +72,9 @@ if ($WithChromium) {
 }
 
 Copy-Item (Join-Path $root "docs\PORTABLE.txt") $out -Force
+# Streamlit reads the Material theme from the working directory, which is the folder beside
+# the exe when frozen.
+Copy-Item (Join-Path $root ".streamlit") $out -Recurse -Force
 
 Write-Host "[5/5] Done ..."
 $size = [math]::Round(((Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 0)

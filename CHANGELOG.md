@@ -3,6 +3,48 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.6.0] - 2026-12-07
+
+A Material Design dashboard, chapter splitting for long videos, and discovery that reads the pasted URL.
+
+### Changed
+
+- **Material Design UI** – the dashboard now uses Google's Material 3 palette, typography,
+  surfaces and shapes: Roboto-first text, tonal metric cards, elevated content cards, pill
+  buttons and an understated sidebar. The palette lives in `.streamlit/config.toml` (also copied
+  into the portable build) and the component styling in `app.py`.
+- **Material icons** – emoji glyphs are replaced by Google Material Symbols throughout the
+  dashboard: sidebar and page heading, every action button, row actions, diagnostics, toasts,
+  notices and the chapter dialog. The icon font ships with Streamlit, so nothing is downloaded.
+- **10px button radius** – filled, outlined and text buttons all use the same 10px corner radius
+  (theme `buttonRadius` plus the component CSS), and the tab bar matches it.
+- **Settings fits its labels** – checkbox labels wrap instead of ellipsising, the headless
+  toggle and the four install/update buttons each get room for their full text, and the FFmpeg
+  diagnostic shows its version number instead of the whole banner wrapped into code chips.
+- **Isolated tabs** – Discover, Downloads, History and Settings are Material tabs that render
+  only the selected panel, instead of `st.tabs` building all four on every rerun. The open tab
+  is a filled purple tab with white text, and its content sits on a light lavender panel. No tab
+  can run another tab's code, share its widgets or leak state into it; the chapter popup keeps
+  working on every tab through a small watcher outside the bar.
+
+### Added
+
+- **Platform and mode detected from the URL** – pasting a link into the URL field now picks the
+  matching platform (Facebook, YouTube, Instagram) and whether it is a single item or a whole
+  page/channel, so a scan needs no selector work. Both selectors remain manual overrides — a
+  choice made after pasting is kept until a different link is entered — and a caption states
+  what was detected. A link that matches nothing shows a warning under the field, so a
+  platform mismatch is visible before the button is pressed.
+- **Chapter detection** – a downloaded audio item whose source has chapters (YouTube videos do)
+  stops once the audio is on disk and asks in a popup dialog - with the same two buttons on the
+  job's card when the popup is dismissed - whether to keep it as one file or save one file per
+  chapter. Chapter files are cut from the downloaded audio with a stream copy,
+  so nothing is re-encoded, and are named `<date> - <author> - <topic> - 01 <chapter title>`.
+  The downloaded audio is reused for the cut, so the answer never downloads the item twice; a
+  transcript sidecar is written once for the whole item. MP4 downloads are unchanged.
+
 ## [1.5.1] - 2026-12-07
 
 A sortable Downloads list that keeps the newest finished job on top.

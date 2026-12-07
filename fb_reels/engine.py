@@ -11,10 +11,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import config
+from . import chapters, config
 from .db import HistoryDB
 from .downloader import (
     CanceledError,
+    ChaptersFound,
     DownloadFailure,
     DownloadRequest,
     PausedError,
@@ -38,6 +39,7 @@ STATUS_LABELS = {
     "downloading": "Downloading",
     "transcribing": "Transcribing",
     "finalizing": "Finalising",
+    "awaiting_choice": "Needs a choice",
     "done": "Done",
     "failed": "Failed",
     "paused": "Paused",
@@ -68,6 +70,9 @@ class Job:
     caption: str = ""
     bitrate: int = 320
     format: str = "mp3"
+    chapter_choice: str = ""
+    chapter_files: int = 0
+    chapters: list[dict[str, Any]] = field(default_factory=list)
     video_quality: int = 720
     status: str = "queued"
     phase: str = ""
@@ -99,6 +104,9 @@ class Job:
             "caption": self.caption,
             "bitrate": self.bitrate,
             "format": self.format,
+            "chapter_choice": self.chapter_choice,
+            "chapter_files": self.chapter_files,
+            "chapters": self.chapters,
             "video_quality": self.video_quality,
             "status": self.status,
             "status_label": STATUS_LABELS.get(self.status, self.status.title()),
@@ -274,12 +282,38 @@ class DownloadEngine:
                 return
             job.cancel_flag.set()
             job.pause_flag.set()
-            if job.status in {"queued", "paused", "preparing"}:
+            awaiting = job.status == "awaiting_choice"
+            if awaiting or job.status in {"queued", "paused", "preparing"}:
                 job.status = "canceled"
                 job.stage = "Canceled"
                 job.finished_at = time.time()
             self._cond.notify_all()
+        if awaiting:
+            # No worker is running this job, so its downloaded audio must go away here.
+            shutil.rmtree(config.WORK_DIR / job.reel_id, ignore_errors=True)
         self.log(f"Cancel requested for Reel {job.reel_id}.", "info")
+
+    def choose_chapters(self, job_id: str, choice: str) -> None:
+        """Answer the chapter question for a job that is waiting on it."""
+        choice = str(choice or "").strip().lower()
+        if choice not in chapters.CHOICES:
+            return
+        with self._cond:
+            job = self._get(job_id)
+            if job is None or job.status != "awaiting_choice":
+                return
+            job.chapter_choice = choice
+            job.status = "queued"
+            job.stage = (
+                "Queued - splitting into chapter files"
+                if choice == chapters.CHOICE_SPLIT
+                else "Queued - keeping one file"
+            )
+            self._cond.notify_all()
+        self.log(
+            f"Reel {job.reel_id}: keeping {chapters.CHOICE_LABELS[choice]}.",
+            "info",
+        )
 
     def retry_job(self, job_id: str) -> None:
         with self._cond:
@@ -384,6 +418,8 @@ class DownloadEngine:
                 self._mark_paused(job)
             except CanceledError:
                 self._mark_canceled(job)
+            except ChaptersFound as exc:
+                self._await_chapters(job, exc.chapters)
             except DownloadFailure as exc:
                 self._mark_failed(job, str(exc))
             except Exception as exc:  # noqa: BLE001 - keep the worker alive
@@ -434,6 +470,7 @@ class DownloadEngine:
             reel_id=job.reel_id,
             bitrate=job.bitrate,
             format=job.format,
+            chapter_choice=job.chapter_choice,
             video_quality=job.video_quality,
             workdir=config.WORK_DIR / job.reel_id,
             output_dir=Path(settings.output_path()),
@@ -467,6 +504,7 @@ class DownloadEngine:
             job.file_path = result["file_path"]
             job.duration = result["duration"]
             job.transcript = result["transcript"]
+            job.chapter_files = int(result.get("chapter_files") or 0)
             job.error = ""
             if result.get("author"):
                 job.author = result["author"]
@@ -514,6 +552,22 @@ class DownloadEngine:
                 job.speed = float(fields["speed"] or 0)
             if "eta" in fields:
                 job.eta = fields["eta"]
+
+    def _await_chapters(self, job: Job, spans: list[dict[str, Any]]) -> None:
+        """Park a job whose audio is downloaded until the user picks a chapter layout."""
+        with self._lock:
+            job.chapters = spans
+            job.status = "awaiting_choice"
+            job.stage = f"Downloaded - {len(spans)} chapters found"
+            job.progress = 0.9
+            job.speed = 0.0
+            job.eta = None
+            job.finished_at = None
+        self.log(
+            f"Reel {job.reel_id} has {len(spans)} chapters - waiting for one file or one file "
+            "per chapter.",
+            "warning",
+        )
 
     def _mark_paused(self, job: Job) -> None:
         with self._lock:

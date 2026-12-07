@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from . import chapters
 from .config import audio_codec, audio_suffix
 
 ProgressCB = Callable[..., None]
@@ -21,6 +22,18 @@ class PausedError(Exception):
 
 class CanceledError(Exception):
     """Raised from a yt-dlp progress hook when the user cancels a job."""
+
+
+class ChaptersFound(Exception):
+    """Raised once the audio is on disk to ask: one file, or one file per chapter?
+
+    The download itself is kept in the work folder, so the answer only re-runs the finish
+    step instead of fetching the media again.
+    """
+
+    def __init__(self, spans: list[dict]) -> None:
+        super().__init__(f"{len(spans)} chapters")
+        self.chapters = spans
 
 
 class DownloadFailure(RuntimeError):
@@ -44,6 +57,7 @@ class DownloadRequest:
     output_dir: Path
     ffmpeg_path: str | None
     format: str = "mp3"
+    chapter_choice: str = ""
     video_quality: int = 720
     author: str = ""
     caption: str = ""
@@ -303,6 +317,17 @@ def download_audio(
     if should_pause():
         raise PausedError()
 
+    # Chapters are only a question for audio: one file, or one file per chapter. The answer is
+    # remembered on the job, so a retry after a failed split does not ask again. MP4 downloads
+    # keep their single merged file.
+    spans = chapters.normalize(meta.get("chapters"))
+    split_chapters = False
+    if len(spans) >= chapters.MIN_CHAPTERS and not req.is_video:
+        choice = str(req.chapter_choice or "").strip().lower()
+        if choice not in chapters.CHOICES:
+            raise ChaptersFound(spans)
+        split_chapters = choice == chapters.CHOICE_SPLIT
+
     # ---------------------------------------------------------------- transcript
     transcript = ""
     if req.transcribe:
@@ -345,31 +370,59 @@ def download_audio(
         upload_date=meta.get("upload_date"),
         use_transcript=req.name_from_transcript,
     )
-    on_progress(phase="finalize", stage=f"Writing {out_suffix.lstrip('.').upper()}", progress=0.98)
-    final_path = unique_path(req.output_dir, base_name, out_suffix)
-    shutil.move(str(media_path), str(final_path))
+    chapter_count = 0
+    if split_chapters:
+        try:
+            chapter_files = chapters.split_audio(
+                media_path,
+                req.output_dir,
+                base_name,
+                spans,
+                req.ffmpeg_path,
+                on_log=on_log,
+                on_progress=on_progress,
+                should_cancel=should_cancel,
+            )
+        except RuntimeError as exc:
+            raise DownloadFailure(str(exc)) from exc
+        if should_cancel():
+            raise CanceledError()
+        chapter_count = len(chapter_files)
+        final_path = chapter_files[0]
+        file_name = f"{base_name} - {chapter_count} chapter files"
+        size = sum(path.stat().st_size for path in chapter_files if path.is_file())
+        transcript_target = unique_path(req.output_dir, base_name, ".txt")
+        stage = f"Saved {chapter_count} chapter files"
+    else:
+        on_progress(phase="finalize", stage=f"Writing {out_suffix.lstrip('.').upper()}", progress=0.98)
+        final_path = unique_path(req.output_dir, base_name, out_suffix)
+        shutil.move(str(media_path), str(final_path))
+        file_name = final_path.name
+        try:
+            size = final_path.stat().st_size
+        except OSError:
+            size = 0
+        transcript_target = final_path.with_suffix(".txt")
+        stage = "Done"
 
+    # One transcript covers the whole item, so a split item writes it once beside its chapters.
     if req.keep_transcript and transcript:
         try:
-            final_path.with_suffix(".txt").write_text(transcript, encoding="utf-8")
+            transcript_target.write_text(transcript, encoding="utf-8")
         except OSError as exc:
             on_log(f"Could not write the transcript file: {exc}", "warning")
 
-    try:
-        size = final_path.stat().st_size
-    except OSError:
-        size = 0
-
-    on_progress(phase="finalize", stage="Done", progress=1.0, downloaded=size, total=size, speed=0)
+    on_progress(phase="finalize", stage=stage, progress=1.0, downloaded=size, total=size, speed=0)
     return {
         "file_path": str(final_path),
-        "filename": final_path.name,
+        "filename": file_name,
         "duration": _duration(meta),
         "filesize": size,
         "format": req.format,
         "transcript": transcript,
         "author": req.author or meta.get("uploader", ""),
         "caption": req.caption or meta.get("title", ""),
+        "chapter_files": chapter_count,
     }
 
 
@@ -494,4 +547,6 @@ def _download(
         "webpage_url": info.get("webpage_url") or req.url,
         "thumbnail": info.get("thumbnail") or "",
         "id": str(info.get("id") or req.reel_id),
+        # Kept in meta.json so a reused download still knows its chapters after a restart.
+        "chapters": info.get("chapters") or [],
     }

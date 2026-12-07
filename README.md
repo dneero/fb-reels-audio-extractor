@@ -1,6 +1,6 @@
 # 🎵 Universal Web Media Extractor
 
-[![Version](https://img.shields.io/badge/version-1.5.1-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
+[![Version](https://img.shields.io/badge/version-1.6.0-blue?style=flat-square)](https://github.com/dneero/fb-reels-audio-extractor/releases)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/windows/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://www.microsoft.com/windows/windows-11)
 
@@ -21,8 +21,8 @@ required.
 
 | Build | Download | Size | Use it when |
 | --- | --- | --- | --- |
-| **Portable (slim)** | [UniversalWebMediaExtractor-1.5.1-portable-slim-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.5.1-portable-slim-win64.zip) | ~170 MB | Your PC has **Microsoft Edge** (every Windows 11 machine) or Google Chrome — discovery borrows that browser |
-| **Portable with Chromium** | [UniversalWebMediaExtractor-1.5.1-portable-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.5.1-portable-win64.zip) | ~490 MB | No Edge or Chrome installed, or you want discovery to use its own bundled browser |
+| **Portable (slim)** | [UniversalWebMediaExtractor-1.6.0-portable-slim-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.6.0-portable-slim-win64.zip) | ~170 MB | Your PC has **Microsoft Edge** (every Windows 11 machine) or Google Chrome — discovery borrows that browser |
+| **Portable with Chromium** | [UniversalWebMediaExtractor-1.6.0-portable-win64.zip](https://github.com/dneero/fb-reels-audio-extractor/releases/latest/download/UniversalWebMediaExtractor-1.6.0-portable-win64.zip) | ~490 MB | No Edge or Chrome installed, or you want discovery to use its own bundled browser |
 
 Windows SmartScreen may warn about the unsigned exe on first launch: choose **More info →
 Run anyway**. Settings, history and logs stay in `data\` beside the exe, so the folder can be
@@ -51,6 +51,7 @@ source install below is for development.
 | Output formats | **MP3 / FLAC / WAV (audio)** or **MP4 (video)**, chosen in the sidebar before queuing |
 | Audio extraction | yt-dlp + FFmpeg `FFmpegExtractAudio`: MP3, lossless FLAC or uncompressed WAV |
 | Audio quality | 128 / 192 / 256 / 320 kbps MP3, **FLAC (lossless)** and **WAV (uncompressed)** for bitrates above 320, or **Original** (the site's own stream, no re-encode) |
+| Chaptered audio | An item with chapters (YouTube videos) pauses and asks in a popup: keep one file, or save one file per chapter, cut losslessly from the audio already downloaded (the job's card keeps the same buttons if the popup is dismissed) |
 | MP4 video | Best video stream + audio merged into one MP4 by FFmpeg |
 | MP4 quality | 360p / 480p / 720p / 1080p / Best available — the bitrate follows the resolution |
 | Real-time progress | Live fragment dashboard: per-Reel progress, speed, ETA, queue metrics, log |
@@ -63,6 +64,8 @@ source install below is for development.
 | Rate limiting + error handling | Minimum delay between items, friendly error messages, retries |
 | No bypassing of access restrictions | No login, no cookie injection, no CAPTCHA/anti-bot handling — a login wall stops the scan with a clear message |
 | Local only | Everything runs on the machine; the dashboard binds to `127.0.0.1` |
+| Material Design | Google Material 3 palette, typography, tonal cards and pill buttons; Discover, Downloads, History and Settings are isolated tabs that render only the open panel |
+| Smart URL detection | Pasting a link selects its platform and whether it is a single item or a whole page/channel; both selectors stay editable, so the detection can always be overridden |
 
 ---
 

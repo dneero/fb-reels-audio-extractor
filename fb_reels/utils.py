@@ -34,10 +34,12 @@ def sanitize_filename(name: str, max_length: int = 120) -> str:
     return text or "untitled"
 
 
-def unique_path(directory: Path, base_name: str, suffix: str = ".mp3") -> Path:
+def unique_path(
+    directory: Path, base_name: str, suffix: str = ".mp3", max_length: int = 120
+) -> Path:
     """Return a non-colliding path inside ``directory``."""
     directory.mkdir(parents=True, exist_ok=True)
-    safe = sanitize_filename(base_name)
+    safe = sanitize_filename(base_name, max_length=max_length)
     candidate = directory / f"{safe}{suffix}"
     counter = 2
     while candidate.exists():

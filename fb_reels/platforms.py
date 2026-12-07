@@ -274,6 +274,30 @@ def collection_targets(platform_key: str, url: str) -> list[str]:
     return [f"{base}/videos", f"{base}/shorts"]
 
 
+# --------------------------------------------------------------- url guessing
+
+
+def url_mode(url: str) -> tuple[str, str] | None:
+    """(platform key, mode) guessed from a URL, or None when the link is not recognised.
+
+    A link whose media id parses is a single item; one that yields collection pages is a
+    profile/channel. Anything else stays undetected, so the UI keeps whatever the user picked.
+    """
+    key = detect_platform(url)
+    if key is None:
+        return None
+    try:
+        if media_id(key, normalize_url(url)):
+            return key, MODE_SINGLE
+    except ValueError:
+        return None
+    try:
+        collection_targets(key, url)
+    except ValueError:
+        return None
+    return key, MODE_COLLECTION
+
+
 # --------------------------------------------------------------------- items
 
 
