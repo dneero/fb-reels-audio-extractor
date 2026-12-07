@@ -552,6 +552,16 @@ def _render_reel_table(engine: DownloadEngine, db: HistoryDB, settings: cfg.Sett
 
 # -------------------------------------------------------------------------- downloads
 
+FINISHED_STATUSES = {"done", "canceled", "failed"}
+
+JOB_SORTS = {
+    "latest": "Latest first",
+    "size": "Largest size",
+    "time": "Longest media",
+    "media_type": "Media type",
+    "source": "Source platform",
+}
+
 
 def _format_summary(job: dict) -> str:
     if job.get("format") == "mp4":
@@ -579,6 +589,40 @@ def _render_timing(job: dict) -> None:
     columns = st.columns(len(stamps))
     for column, (label, value) in zip(columns, stamps):
         column.caption(f"{label}: **{value}**")
+
+
+def _job_size(job: dict) -> int:
+    return int(job.get("downloaded_bytes") or job.get("total_bytes") or 0)
+
+
+def _ordered_jobs(jobs: list[dict], sort: str = "latest") -> list[dict]:
+    """Running and queued jobs first, then finished ones in the chosen order.
+
+    ``latest`` puts the most recent download on top; the other orders group or rank the
+    finished jobs and fall back to the newest first when two of them are equal.
+    """
+    pending = [job for job in jobs if job["status"] not in FINISHED_STATUSES]
+    finished = [job for job in jobs if job["status"] in FINISHED_STATUSES]
+
+    def newest(job: dict) -> float:
+        return float(job.get("finished_at") or job.get("added_at") or 0.0)
+
+    if sort == "size":
+        finished.sort(key=lambda job: (_job_size(job), newest(job)), reverse=True)
+    elif sort == "time":
+        finished.sort(key=lambda job: (float(job.get("duration") or 0.0), newest(job)), reverse=True)
+    elif sort == "media_type":
+        finished.sort(key=lambda job: (_format_summary(job), -newest(job)))
+    elif sort == "source":
+        finished.sort(
+            key=lambda job: (
+                platform_for(str(job.get("platform") or "facebook")).label,
+                -newest(job),
+            )
+        )
+    else:
+        finished.sort(key=newest, reverse=True)
+    return pending + finished
 
 
 def _render_job(engine: DownloadEngine, job: dict) -> None:
@@ -674,7 +718,15 @@ def render_downloads(engine: DownloadEngine, db: HistoryDB) -> None:
     if not jobs:
         st.info("The queue is empty. Discover items in the Discover tab and add them to the queue.")
     else:
-        for job in jobs:
+        sort_col, _spacer = st.columns([1.4, 2.6])
+        sort_key = sort_col.selectbox(
+            "Sort by",
+            list(JOB_SORTS),
+            format_func=JOB_SORTS.get,
+            key="downloads_sort",
+            help="Running and queued jobs stay on top; finished jobs follow in the chosen order.",
+        )
+        for job in _ordered_jobs(jobs, sort_key):
             _render_job(engine, job)
 
     with st.expander("Activity log", expanded=False):

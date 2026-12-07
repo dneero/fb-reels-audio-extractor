@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 APP_NAME = "Universal Web Media Extractor"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 def _app_root() -> Path:
     """Folder that holds ``data``, ``vendor`` and the bundled tools.

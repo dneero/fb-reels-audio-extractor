@@ -3,6 +3,18 @@
 All notable changes to Universal Web Media Extractor are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.5.1] - 2026-12-07
+
+A sortable Downloads list that keeps the newest finished job on top.
+
+### Changed
+
+- **Downloads order** – finished jobs are listed newest first, so the Reel that just finished is
+  at the top instead of the bottom of the list. Running and queued jobs still come first, in queue
+  order.
+- **Downloads sorting** – a *Sort by* selector orders the finished jobs by latest (default),
+  largest size, longest media, media type (MP3, MP4, FLAC, WAV, Original) or source platform.
+
 ## [1.5.0] - 2026-12-02
 
 Higher-quality audio than MP3 allows, and an option that leaves the source untouched.

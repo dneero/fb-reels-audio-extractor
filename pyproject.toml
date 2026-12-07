@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "universal-web-media-extractor"
-version = "1.5.0"
+version = "1.5.1"
 description = "Local Windows app that saves public Facebook Reels and YouTube videos as audio (MP3, FLAC, WAV or the original stream) or MP4 video"
 requires-python = ">=3.10"
 
